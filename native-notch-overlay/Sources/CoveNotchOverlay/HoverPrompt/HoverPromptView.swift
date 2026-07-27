@@ -1,0 +1,71 @@
+import SwiftUI
+
+struct HoverPromptView: View {
+  let onSubmit: (String) -> Void
+  let onDismiss: () -> Void
+
+  @State private var prompt = ""
+  @FocusState private var isPromptFocused: Bool
+
+  var body: some View {
+    TextField("Ask Cove anything...", text: $prompt)
+      .textFieldStyle(.plain)
+      .font(.system(size: 15, weight: .medium))
+      .foregroundStyle(.white)
+      .focused($isPromptFocused)
+      .onSubmit(submitPrompt)
+      .onExitCommand(perform: onDismiss)
+      .padding(.horizontal, 18)
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .background(
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+          .fill(.black.opacity(0.32))
+          .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+              .stroke(.white.opacity(0.18), lineWidth: 1)
+          }
+      )
+      .onAppear {
+        Task { @MainActor in
+          isPromptFocused = true
+        }
+      }
+  }
+
+  private func submitPrompt() {
+    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+
+    onSubmit(text)
+    prompt = ""
+  }
+}
+
+struct HoverPromptModeView: View {
+  @ObservedObject var viewModel: CoveViewModel
+
+  let onSubmit: (String) -> Void
+  let onDismiss: () -> Void
+
+  var body: some View {
+    ZStack {
+      if viewModel.currentMode == .hoverPrompt {
+        HoverPromptView(
+          onSubmit: onSubmit,
+          onDismiss: onDismiss
+        )
+        .padding(.horizontal, 10)
+        .transition(
+          .asymmetric(
+            insertion: .scale(scale: 0.94).combined(with: .opacity),
+            removal: .scale(scale: 0.98).combined(with: .opacity)
+          )
+        )
+      }
+    }
+    .animation(
+      .spring(response: 0.32, dampingFraction: 0.82),
+      value: viewModel.currentMode
+    )
+  }
+}

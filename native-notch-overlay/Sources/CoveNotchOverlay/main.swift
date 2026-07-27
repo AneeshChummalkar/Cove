@@ -1,5 +1,7 @@
 import AppKit
+import Combine
 import QuartzCore
+import SwiftUI
 
 private let compactPanelHeight: CGFloat = 46
 private let expandedPanelWidth: CGFloat = 438
@@ -69,10 +71,12 @@ final class CapsuleView: NSView {
 
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
+  private let hoverPromptHostingView = NSHostingView(rootView: AnyView(EmptyView()))
   private let compactTitle = NSTextField(labelWithString: "● Cove")
   private let expandedTitle = NSTextField(labelWithString: "Cove")
   private let expandedSubtitle = NSTextField(labelWithString: "Ready near the notch")
   private let statusPill = NSTextField(labelWithString: "idle")
+  private var modeCancellable: AnyCancellable?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -108,6 +112,21 @@ final class CapsuleView: NSView {
     tintView.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
     tintView.layer?.masksToBounds = true
 
+    hoverPromptHostingView.translatesAutoresizingMaskIntoConstraints = false
+    hoverPromptHostingView.isHidden = true
+    hoverPromptHostingView.wantsLayer = true
+    hoverPromptHostingView.layer?.backgroundColor = NSColor.clear.cgColor
+    hoverPromptHostingView.rootView = AnyView(
+      HoverPromptModeView(
+        viewModel: CoveViewModel.shared,
+        onSubmit: { _ in
+          CoveViewModel.shared.returnToIdle()
+        },
+        onDismiss: {
+          CoveViewModel.shared.returnToIdle()
+        }
+      )
+    )
     compactTitle.translatesAutoresizingMaskIntoConstraints = false
     compactTitle.alignment = .center
     compactTitle.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -185,6 +204,31 @@ final class CapsuleView: NSView {
       settingsButton.widthAnchor.constraint(equalToConstant: settingsButtonSize),
       settingsButton.heightAnchor.constraint(equalToConstant: settingsButtonSize)
     ])
+
+    modeCancellable = CoveViewModel.shared.$currentMode
+      .map { $0 == .hoverPrompt }
+      .removeDuplicates()
+      .sink { [weak self] shouldShowPrompt in
+        self?.setHoverPromptVisible(shouldShowPrompt)
+      }
+  }
+
+  private func setHoverPromptVisible(_ isVisible: Bool) {
+    if isVisible {
+      guard hoverPromptHostingView.superview == nil else { return }
+
+      hoverPromptHostingView.isHidden = false
+      addSubview(hoverPromptHostingView, positioned: .below, relativeTo: settingsButton)
+      NSLayoutConstraint.activate([
+        hoverPromptHostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+        hoverPromptHostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        hoverPromptHostingView.topAnchor.constraint(equalTo: topAnchor),
+        hoverPromptHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
+      ])
+    } else {
+      hoverPromptHostingView.removeFromSuperview()
+      hoverPromptHostingView.isHidden = true
+    }
   }
 
   @objc private func settingsPressed() {
