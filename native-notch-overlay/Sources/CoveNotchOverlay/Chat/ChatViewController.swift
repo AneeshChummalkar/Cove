@@ -85,18 +85,17 @@ final class ChatViewController: NSViewController {
     sendButton.isEnabled = false
     inputTextView.string = ""
     appendMessage(message, sender: "You")
-    CoveStateManager.shared.transition(to: .thinking)
+    CoveViewModel.shared.startThinking()
 
     let service = AIServiceFactory.makeService()
     Task { [weak self] in
       do {
         let response = try await service.request(input: message)
-        CoveStateManager.shared.transition(to: .responding)
         self?.appendMessage(response, sender: "Cove")
       } catch {
         self?.appendMessage(error.localizedDescription, sender: "Cove")
       }
-      CoveStateManager.shared.transition(to: .idle)
+      CoveViewModel.shared.openChat()
       self?.sendButton.isEnabled = true
     }
   }
