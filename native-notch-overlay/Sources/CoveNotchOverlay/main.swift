@@ -23,9 +23,11 @@ enum OverlayState: String {
 }
 
 final class NotchPanel: NSPanel {
-  override var canBecomeKey: Bool { false }
+  var allowsKeyInteraction = false
+
+  override var canBecomeKey: Bool { allowsKeyInteraction }
   override var canBecomeMain: Bool { false }
-  override var acceptsFirstResponder: Bool { false }
+  override var acceptsFirstResponder: Bool { allowsKeyInteraction }
 
   override func performDrag(with event: NSEvent) {}
 
@@ -72,11 +74,13 @@ final class CapsuleView: NSView {
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
   private let hoverPromptHostingView = NSHostingView(rootView: AnyView(EmptyView()))
+  private let chatHostingView = NSHostingView(rootView: AnyView(ChatView()))
   private let compactTitle = NSTextField(labelWithString: "● Cove")
   private let expandedTitle = NSTextField(labelWithString: "Cove")
   private let expandedSubtitle = NSTextField(labelWithString: "Ready near the notch")
   private let statusPill = NSTextField(labelWithString: "idle")
   private var modeCancellable: AnyCancellable?
+  private var chatModeCancellable: AnyCancellable?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -127,6 +131,8 @@ final class CapsuleView: NSView {
         }
       )
     )
+    chatHostingView.translatesAutoresizingMaskIntoConstraints = false
+    chatHostingView.isHidden = true
     compactTitle.translatesAutoresizingMaskIntoConstraints = false
     compactTitle.alignment = .center
     compactTitle.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -211,12 +217,19 @@ final class CapsuleView: NSView {
       .sink { [weak self] shouldShowPrompt in
         self?.setHoverPromptVisible(shouldShowPrompt)
       }
+    chatModeCancellable = CoveViewModel.shared.$currentMode
+      .map { $0 == .chat }
+      .removeDuplicates()
+      .sink { [weak self] shouldShowChat in
+        self?.setChatVisible(shouldShowChat)
+      }
   }
 
   private func setHoverPromptVisible(_ isVisible: Bool) {
     if isVisible {
       guard hoverPromptHostingView.superview == nil else { return }
 
+      setCapsuleLabelsHidden(true)
       hoverPromptHostingView.isHidden = false
       addSubview(hoverPromptHostingView, positioned: .below, relativeTo: settingsButton)
       NSLayoutConstraint.activate([
@@ -228,6 +241,32 @@ final class CapsuleView: NSView {
     } else {
       hoverPromptHostingView.removeFromSuperview()
       hoverPromptHostingView.isHidden = true
+      setCapsuleLabelsHidden(false)
+    }
+  }
+
+  private func setCapsuleLabelsHidden(_ isHidden: Bool) {
+    compactTitle.isHidden = isHidden
+    expandedTitle.isHidden = isHidden
+    expandedSubtitle.isHidden = isHidden
+    statusPill.isHidden = isHidden
+  }
+
+  private func setChatVisible(_ isVisible: Bool) {
+    if isVisible {
+      guard chatHostingView.superview == nil else { return }
+
+      chatHostingView.isHidden = false
+      addSubview(chatHostingView, positioned: .below, relativeTo: settingsButton)
+      NSLayoutConstraint.activate([
+        chatHostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+        chatHostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        chatHostingView.topAnchor.constraint(equalTo: topAnchor),
+        chatHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
+      ])
+    } else {
+      chatHostingView.removeFromSuperview()
+      chatHostingView.isHidden = true
     }
   }
 
@@ -282,6 +321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var screenObserver: NSObjectProtocol?
   private var settingsWindowController: SettingsWindowController?
   private var chatWindowController: ChatWindowController?
+  private var promptInteractionCancellable: AnyCancellable?
+  private var applicationActiveBeforePrompt: NSRunningApplication?
   private var overlayState: OverlayState = .compact
   private var isHovering = false
   private var lastLoggedNotchDescription = ""
@@ -412,6 +453,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.capsuleView = capsuleView
     springFrame = SpringFrame(frame)
 
+    Task { @MainActor [weak self] in
+      self?.promptInteractionCancellable = CoveViewModel.shared.$currentMode
+        .map { $0 == .hoverPrompt }
+        .removeDuplicates()
+        .sink { [weak self] isPromptActive in
+          self?.setPromptInteractionEnabled(isPromptActive)
+        }
+    }
+
     panel.orderFrontRegardless()
     logPanelFrame(frame, reason: "initial")
     startSettingsMouseGate()
@@ -525,10 +575,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isHovering = nextHoverState
         print("Cove hover state:", nextHoverState ? "hovering" : "not hovering")
         setOverlayState(nextHoverState ? .expanded : .compact)
+        Task { @MainActor in
+          if nextHoverState {
+            CoveViewModel.shared.showHoverPrompt()
+          } else {
+            CoveViewModel.shared.returnToIdle()
+          }
+        }
       }
 
-      if panel.ignoresMouseEvents == isOverSettings {
-        panel.ignoresMouseEvents = !isOverSettings
+      let shouldAcceptMouseEvents = isOverSettings || panel.allowsKeyInteraction
+      if panel.ignoresMouseEvents == shouldAcceptMouseEvents {
+        panel.ignoresMouseEvents = !shouldAcceptMouseEvents
         print("Cove mouse passthrough:", panel.ignoresMouseEvents ? "enabled" : "settings button active")
       }
 
@@ -541,6 +599,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     mouseTimer = timer
     RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func setPromptInteractionEnabled(_ isEnabled: Bool) {
+    guard let panel else { return }
+
+    panel.allowsKeyInteraction = isEnabled
+    if isEnabled {
+      applicationActiveBeforePrompt = NSWorkspace.shared.frontmostApplication
+      panel.ignoresMouseEvents = false
+      NSApp.activate(ignoringOtherApps: true)
+      panel.makeKey()
+    } else {
+      panel.resignKey()
+      panel.ignoresMouseEvents = true
+      applicationActiveBeforePrompt?.activate(options: [.activateIgnoringOtherApps])
+      applicationActiveBeforePrompt = nil
+    }
   }
 
   private func observeActiveApplicationChanges() {

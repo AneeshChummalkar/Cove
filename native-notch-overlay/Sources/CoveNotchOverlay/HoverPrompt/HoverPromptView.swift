@@ -8,23 +8,31 @@ struct HoverPromptView: View {
   @FocusState private var isPromptFocused: Bool
 
   var body: some View {
-    TextField("Ask Cove anything...", text: $prompt)
-      .textFieldStyle(.plain)
-      .font(.system(size: 15, weight: .medium))
-      .foregroundStyle(.white)
-      .focused($isPromptFocused)
-      .onSubmit(submitPrompt)
-      .onExitCommand(perform: onDismiss)
-      .padding(.horizontal, 18)
-      .frame(maxWidth: .infinity, minHeight: 44)
-      .background(
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
-          .fill(.black.opacity(0.32))
-          .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-              .stroke(.white.opacity(0.18), lineWidth: 1)
-          }
-      )
+    HStack(spacing: 10) {
+      Image(systemName: "circle.fill")
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.86))
+        .accessibilityHidden(true)
+
+      TextField("Ask Cove anything...", text: $prompt)
+        .textFieldStyle(.plain)
+        .font(.system(size: 15, weight: .medium))
+        .foregroundStyle(.white)
+        .focused($isPromptFocused)
+        .onSubmit(submitPrompt)
+        .onExitCommand(perform: onDismiss)
+    }
+    .padding(.leading, 16)
+    .padding(.trailing, 52)
+    .frame(maxWidth: .infinity, minHeight: 44)
+    .background(
+      RoundedRectangle(cornerRadius: 22, style: .continuous)
+        .fill(.black.opacity(0.32))
+        .overlay {
+          RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .stroke(.white.opacity(0.18), lineWidth: 1)
+        }
+    )
       .onAppear {
         Task { @MainActor in
           isPromptFocused = true
