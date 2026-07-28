@@ -3,6 +3,7 @@ import AppKit
 /// Owns Cove's single Settings window. The window is retained by AppDelegate,
 /// so reopening it preserves the selected section and scroll position.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+  var onClose: (() -> Void)?
   private var hasPresented = false
 
   init() {
@@ -72,6 +73,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
   deinit {
     print("[Settings] SettingsWindowController deinitialized:", String(describing: ObjectIdentifier(self)))
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    onClose?()
   }
 
   func present() {

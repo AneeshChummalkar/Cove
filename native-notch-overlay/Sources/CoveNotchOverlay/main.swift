@@ -74,13 +74,17 @@ final class CapsuleView: NSView {
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
   private let hoverPromptHostingView = NSHostingView(rootView: AnyView(EmptyView()))
-  private let chatHostingView = NSHostingView(rootView: AnyView(ChatView()))
+  private let conversationViewModel = ConversationViewModel()
+  private lazy var chatHostingView = NSHostingView(
+    rootView: AnyView(
+      ChatView(viewModel: conversationViewModel, showsComposer: false)
+    )
+  )
   private let compactTitle = NSTextField(labelWithString: "● Cove")
   private let expandedTitle = NSTextField(labelWithString: "Cove")
   private let expandedSubtitle = NSTextField(labelWithString: "Ready near the notch")
   private let statusPill = NSTextField(labelWithString: "idle")
   private var modeCancellable: AnyCancellable?
-  private var chatModeCancellable: AnyCancellable?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -123,8 +127,9 @@ final class CapsuleView: NSView {
     hoverPromptHostingView.rootView = AnyView(
       HoverPromptModeView(
         viewModel: CoveViewModel.shared,
-        onSubmit: { _ in
-          CoveViewModel.shared.returnToIdle()
+        onSubmit: { [weak self] text in
+          self?.conversationViewModel.sendMessage(text)
+          CoveViewModel.shared.openChat()
         },
         onDismiss: {
           CoveViewModel.shared.returnToIdle()
@@ -212,24 +217,32 @@ final class CapsuleView: NSView {
     ])
 
     modeCancellable = CoveViewModel.shared.$currentMode
-      .map { $0 == .hoverPrompt }
       .removeDuplicates()
-      .sink { [weak self] shouldShowPrompt in
-        self?.setHoverPromptVisible(shouldShowPrompt)
+      .sink { [weak self] mode in
+        self?.render(mode: mode)
       }
-    chatModeCancellable = CoveViewModel.shared.$currentMode
-      .map { $0 == .chat }
-      .removeDuplicates()
-      .sink { [weak self] shouldShowChat in
-        self?.setChatVisible(shouldShowChat)
-      }
+  }
+
+  private func render(mode: CoveMode) {
+    switch mode {
+    case .hoverPrompt:
+      setChatVisible(false)
+      setHoverPromptVisible(true)
+    case .chat:
+      setHoverPromptVisible(false)
+      setChatVisible(true)
+    default:
+      setHoverPromptVisible(false)
+      setChatVisible(false)
+    }
+
+    setCapsuleLabelsHidden(mode == .hoverPrompt || mode == .chat)
   }
 
   private func setHoverPromptVisible(_ isVisible: Bool) {
     if isVisible {
       guard hoverPromptHostingView.superview == nil else { return }
 
-      setCapsuleLabelsHidden(true)
       hoverPromptHostingView.isHidden = false
       addSubview(hoverPromptHostingView, positioned: .below, relativeTo: settingsButton)
       NSLayoutConstraint.activate([
@@ -238,10 +251,9 @@ final class CapsuleView: NSView {
         hoverPromptHostingView.topAnchor.constraint(equalTo: topAnchor),
         hoverPromptHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
       ])
-    } else {
+    } else if hoverPromptHostingView.superview != nil {
       hoverPromptHostingView.removeFromSuperview()
       hoverPromptHostingView.isHidden = true
-      setCapsuleLabelsHidden(false)
     }
   }
 
@@ -320,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var workspaceObserver: NSObjectProtocol?
   private var screenObserver: NSObjectProtocol?
   private var settingsWindowController: SettingsWindowController?
+  private var isSettingsPresented = false
   private var chatWindowController: ChatWindowController?
   private var promptInteractionCancellable: AnyCancellable?
   private var applicationActiveBeforePrompt: NSRunningApplication?
@@ -455,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     Task { @MainActor [weak self] in
       self?.promptInteractionCancellable = CoveViewModel.shared.$currentMode
-        .map { $0 == .hoverPrompt }
+        .map { $0 == .hoverPrompt || $0 == .chat }
         .removeDuplicates()
         .sink { [weak self] isPromptActive in
           self?.setPromptInteractionEnabled(isPromptActive)
@@ -571,7 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let nextHoverState = hoverFrame.contains(mouseLocation) &&
         !shouldPreserveCompactSettingsClick
 
-      if isHovering != nextHoverState {
+      if !isSettingsPresented && isHovering != nextHoverState {
         isHovering = nextHoverState
         print("Cove hover state:", nextHoverState ? "hovering" : "not hovering")
         setOverlayState(nextHoverState ? .expanded : .compact)
@@ -776,6 +789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "appIsActive": NSApp.isActive,
       "appIsHidden": NSApp.isHidden
     ])
+    isSettingsPresented = true
     setOverlayState(.expanded)
     setPanelAlpha(activeAlpha)
 
@@ -786,6 +800,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } else {
       print("[Settings] Instantiating SettingsWindowController")
       controller = SettingsWindowController()
+      controller.onClose = { [weak self] in
+        self?.settingsDidClose()
+      }
       settingsWindowController = controller
       print("[Settings] SettingsWindowController retained by AppDelegate:", [
         "controller": String(describing: ObjectIdentifier(controller)),
@@ -795,6 +812,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     print("[Settings] Calling SettingsWindowController.present()")
     controller.present()
+  }
+
+  private func settingsDidClose() {
+    guard isSettingsPresented else {
+      return
+    }
+
+    isSettingsPresented = false
+
+    guard let panel else {
+      return
+    }
+
+    let hoverFrame = panel.frame.insetBy(dx: -hoverSlop, dy: -hoverSlop)
+    let nextHoverState = hoverFrame.contains(NSEvent.mouseLocation)
+    isHovering = nextHoverState
+    setOverlayState(nextHoverState ? .expanded : .compact)
+
+    Task { @MainActor in
+      if nextHoverState {
+        CoveViewModel.shared.showHoverPrompt()
+      } else {
+        CoveViewModel.shared.returnToIdle()
+      }
+    }
   }
 
   private func logNotchMetrics(_ metrics: NotchMetrics) {

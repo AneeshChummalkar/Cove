@@ -24,7 +24,11 @@ final class ConversationViewModel: ObservableObject {
   }
 
   func sendMessage() {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    sendMessage(draft)
+  }
+
+  func sendMessage(_ message: String) {
+    let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
 
     draft = ""

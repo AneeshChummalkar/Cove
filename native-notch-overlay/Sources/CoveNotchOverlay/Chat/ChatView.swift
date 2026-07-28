@@ -1,14 +1,22 @@
 import SwiftUI
 
 struct ChatView: View {
-  @StateObject private var viewModel = ConversationViewModel()
+  @ObservedObject private var viewModel: ConversationViewModel
+  private let showsComposer: Bool
+
+  init(viewModel: ConversationViewModel, showsComposer: Bool = true) {
+    self.viewModel = viewModel
+    self.showsComposer = showsComposer
+  }
 
   var body: some View {
     VStack(spacing: 0) {
       conversation
-      MessageInputView(text: $viewModel.draft, onSend: viewModel.sendMessage)
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+      if showsComposer {
+        MessageInputView(text: $viewModel.draft, onSend: viewModel.sendMessage)
+          .padding(.horizontal, 10)
+          .padding(.bottom, 8)
+      }
     }
     .background(.black.opacity(0.18))
   }
