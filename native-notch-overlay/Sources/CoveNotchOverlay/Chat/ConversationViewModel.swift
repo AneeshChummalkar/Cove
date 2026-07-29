@@ -17,7 +17,12 @@ final class ConversationViewModel: ObservableObject {
   @Published private(set) var messages: [ConversationMessage] = []
   @Published private(set) var isTyping = false
 
+  private let intentRouter: IntentRouter
   private var mockReplyTask: Task<Void, Never>?
+
+  init(intentRouter: IntentRouter = IntentRouter()) {
+    self.intentRouter = intentRouter
+  }
 
   deinit {
     mockReplyTask?.cancel()
@@ -31,6 +36,7 @@ final class ConversationViewModel: ObservableObject {
     let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
 
+    intentRouter.routeAndLog(text)
     draft = ""
     messages.append(ConversationMessage(role: .user, text: text))
     scheduleMockReply(to: text)

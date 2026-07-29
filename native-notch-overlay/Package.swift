@@ -10,6 +10,10 @@ let package = Package(
   targets: [
     .executableTarget(
       name: "CoveNotchOverlay"
+    ),
+    .testTarget(
+      name: "CoveNotchOverlayTests",
+      dependencies: ["CoveNotchOverlay"]
     )
   ]
 )
