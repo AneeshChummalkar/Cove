@@ -85,14 +85,20 @@ final class ChatViewController: NSViewController {
     guard !message.isEmpty else { return }
 
     let intent = intentRouter.routeAndLog(message)
-    if case .task(let task) = intent {
-      _ = taskExecutor.execute(task)
-    }
-
     sendButton.isEnabled = false
     inputTextView.string = ""
     appendMessage(message, sender: "You")
     CoveViewModel.shared.startThinking()
+
+    if case .task(let task) = intent {
+      let result = taskExecutor.execute(task)
+      if let displayText = result.displayText {
+        appendMessage(displayText, sender: "Cove")
+      }
+      CoveViewModel.shared.openChat()
+      sendButton.isEnabled = true
+      return
+    }
 
     let service = AIServiceFactory.makeService()
     Task { [weak self] in

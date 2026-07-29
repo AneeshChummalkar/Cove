@@ -42,13 +42,18 @@ final class ConversationViewModel: ObservableObject {
     guard !text.isEmpty else { return }
 
     let intent = intentRouter.routeAndLog(text)
-    if case .task(let task) = intent {
-      _ = taskExecutor.execute(task)
-    }
-
     draft = ""
     messages.append(ConversationMessage(role: .user, text: text))
-    scheduleMockReply(to: text)
+
+    switch intent {
+    case .task(let task):
+      let result = taskExecutor.execute(task)
+      if let displayText = result.displayText {
+        appendAssistantMessage(displayText)
+      }
+    case .conversation:
+      scheduleMockReply(to: text)
+    }
   }
 
   func appendAssistantMessage(_ text: String) {

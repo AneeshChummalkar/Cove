@@ -60,5 +60,46 @@ final class TaskExecutorTests: XCTestCase {
     viewModel.sendMessage("Tell me a joke")
 
     XCTAssertTrue(executionLogs.isEmpty)
+    XCTAssertTrue(viewModel.isTyping)
+    XCTAssertEqual(
+      viewModel.messages.map(\.text),
+      ["Tell me a joke"]
+    )
+  }
+
+  @MainActor
+  func testTaskResultsAppearInConversation() {
+    let viewModel = ConversationViewModel(
+      taskExecutor: TaskExecutor(log: { _ in })
+    )
+
+    let expectations: [(input: String, response: String)] = [
+      ("weather", "Preparing weather…"),
+      ("open safari", "Opening Safari…"),
+      ("open chrome", "Opening Chrome…"),
+      ("open finder", "Opening Finder…")
+    ]
+
+    for expectation in expectations {
+      viewModel.clearConversation()
+      viewModel.sendMessage(expectation.input)
+
+      XCTAssertFalse(viewModel.isTyping)
+      XCTAssertEqual(
+        viewModel.messages.map(\.text),
+        [expectation.input, expectation.response]
+      )
+      XCTAssertEqual(
+        viewModel.messages.map(\.role),
+        [.user, .assistant]
+      )
+    }
+  }
+
+  func testOnlyTextualTaskResultsHaveDisplayText() {
+    XCTAssertEqual(TaskResult.status("Working…").displayText, "Working…")
+    XCTAssertEqual(TaskResult.conversation("Done").displayText, "Done")
+    XCTAssertEqual(TaskResult.error("Failed").displayText, "Failed")
+    XCTAssertNil(TaskResult.nativeCard(NativeCard(title: "Weather")).displayText)
   }
 }

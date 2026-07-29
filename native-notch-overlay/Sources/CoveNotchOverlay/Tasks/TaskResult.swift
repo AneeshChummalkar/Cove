@@ -3,6 +3,15 @@ enum TaskResult: Equatable {
   case nativeCard(NativeCard)
   case conversation(String)
   case error(String)
+
+  var displayText: String? {
+    switch self {
+    case .status(let message), .conversation(let message), .error(let message):
+      return message
+    case .nativeCard:
+      return nil
+    }
+  }
 }
 
 struct NativeCard: Equatable {
