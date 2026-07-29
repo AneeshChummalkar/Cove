@@ -17,7 +17,7 @@ struct IntentRouter {
       .lowercased()
 
     switch normalizedInput {
-    case "open safari":
+    case "open safari", "launch safari":
       return .task(.openApp("Safari"))
     case "open chrome":
       return .task(.openApp("Chrome"))

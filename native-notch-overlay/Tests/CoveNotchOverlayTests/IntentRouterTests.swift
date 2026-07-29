@@ -11,6 +11,7 @@ final class IntentRouterTests: XCTestCase {
 
   func testSupportedAppsRouteToOpenAppTasks() {
     XCTAssertEqual(router.route("open safari"), .task(.openApp("Safari")))
+    XCTAssertEqual(router.route("launch safari"), .task(.openApp("Safari")))
     XCTAssertEqual(router.route("OPEN CHROME"), .task(.openApp("Chrome")))
     XCTAssertEqual(router.route("  open finder  "), .task(.openApp("Finder")))
   }
