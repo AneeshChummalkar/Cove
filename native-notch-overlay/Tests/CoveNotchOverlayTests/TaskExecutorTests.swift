@@ -2,17 +2,17 @@ import XCTest
 @testable import CoveNotchOverlay
 
 final class TaskExecutorTests: XCTestCase {
-  func testWeatherTaskLogsExecutionAndSucceeds() {
+  func testWeatherTaskLogsExecutionAndReturnsStatus() {
     var logs: [String] = []
     let executor = TaskExecutor(log: { logs.append($0) })
 
     let result = executor.execute(.weather)
 
-    XCTAssertEqual(result, .success)
+    XCTAssertEqual(result, .status("Preparing weather…"))
     XCTAssertEqual(logs, ["Executing Weather Task"])
   }
 
-  func testOpenAppTasksLogExecutionAndSucceed() {
+  func testOpenAppTasksLogExecutionAndReturnStatuses() {
     var logs: [String] = []
     let executor = TaskExecutor(log: { logs.append($0) })
 
@@ -20,9 +20,9 @@ final class TaskExecutorTests: XCTestCase {
     let chromeResult = executor.execute(.openApp("Chrome"))
     let finderResult = executor.execute(.openApp("Finder"))
 
-    XCTAssertEqual(safariResult, .success)
-    XCTAssertEqual(chromeResult, .success)
-    XCTAssertEqual(finderResult, .success)
+    XCTAssertEqual(safariResult, .status("Opening Safari…"))
+    XCTAssertEqual(chromeResult, .status("Opening Chrome…"))
+    XCTAssertEqual(finderResult, .status("Opening Finder…"))
     XCTAssertEqual(
       logs,
       [
@@ -30,6 +30,24 @@ final class TaskExecutorTests: XCTestCase {
         "Executing OpenApp(Chrome)",
         "Executing OpenApp(Finder)"
       ]
+    )
+  }
+
+  func testTaskResultSupportsFutureOutputTypes() {
+    let card = NativeCard(
+      title: "Weather",
+      subtitle: "Current conditions",
+      items: [.init(label: "Temperature", value: "21°")]
+    )
+
+    XCTAssertEqual(TaskResult.nativeCard(card), .nativeCard(card))
+    XCTAssertEqual(
+      TaskResult.conversation("Here is what I found."),
+      .conversation("Here is what I found.")
+    )
+    XCTAssertEqual(
+      TaskResult.error("The task could not be completed."),
+      .error("The task could not be completed.")
     )
   }
 

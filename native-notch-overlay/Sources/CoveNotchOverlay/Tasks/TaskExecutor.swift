@@ -1,8 +1,3 @@
-enum TaskResult: Equatable {
-  case success
-  case failure(message: String)
-}
-
 struct TaskExecutor {
   private let log: (String) -> Void
 
@@ -14,10 +9,10 @@ struct TaskExecutor {
     switch task {
     case .weather:
       log("Executing Weather Task")
+      return .status("Preparing weather…")
     case .openApp(let appName):
       log("Executing OpenApp(\(appName))")
+      return .status("Opening \(appName)…")
     }
-
-    return .success
   }
 }
