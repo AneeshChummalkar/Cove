@@ -18,10 +18,15 @@ final class ConversationViewModel: ObservableObject {
   @Published private(set) var isTyping = false
 
   private let intentRouter: IntentRouter
+  private let taskExecutor: TaskExecutor
   private var mockReplyTask: Task<Void, Never>?
 
-  init(intentRouter: IntentRouter = IntentRouter()) {
+  init(
+    intentRouter: IntentRouter = IntentRouter(),
+    taskExecutor: TaskExecutor = TaskExecutor()
+  ) {
     self.intentRouter = intentRouter
+    self.taskExecutor = taskExecutor
   }
 
   deinit {
@@ -36,7 +41,11 @@ final class ConversationViewModel: ObservableObject {
     let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
 
-    intentRouter.routeAndLog(text)
+    let intent = intentRouter.routeAndLog(text)
+    if case .task(let task) = intent {
+      _ = taskExecutor.execute(task)
+    }
+
     draft = ""
     messages.append(ConversationMessage(role: .user, text: text))
     scheduleMockReply(to: text)

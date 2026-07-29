@@ -2,6 +2,7 @@ import AppKit
 
 final class ChatViewController: NSViewController {
   private let intentRouter = IntentRouter()
+  private let taskExecutor = TaskExecutor()
   private let conversationStack = NSStackView()
   private let conversationScrollView = NSScrollView()
   private let inputTextView = NSTextView()
@@ -83,7 +84,11 @@ final class ChatViewController: NSViewController {
     let message = inputTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !message.isEmpty else { return }
 
-    intentRouter.routeAndLog(message)
+    let intent = intentRouter.routeAndLog(message)
+    if case .task(let task) = intent {
+      _ = taskExecutor.execute(task)
+    }
+
     sendButton.isEnabled = false
     inputTextView.string = ""
     appendMessage(message, sender: "You")
