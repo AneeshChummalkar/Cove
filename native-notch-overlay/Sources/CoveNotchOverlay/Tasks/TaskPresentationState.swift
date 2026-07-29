@@ -12,4 +12,22 @@ enum TaskPresentationState: Equatable {
       return message
     }
   }
+
+  var content: TaskPresentationContent? {
+    switch self {
+    case .idle:
+      return nil
+    case .executing(let message):
+      return TaskPresentationContent(indicator: nil, message: message)
+    case .success(let message):
+      return TaskPresentationContent(indicator: "✓", message: message)
+    case .failure(let message):
+      return TaskPresentationContent(indicator: "⚠", message: message)
+    }
+  }
+}
+
+struct TaskPresentationContent: Equatable {
+  let indicator: String?
+  let message: String
 }

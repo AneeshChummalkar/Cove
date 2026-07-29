@@ -2,6 +2,29 @@ import XCTest
 @testable import CoveNotchOverlay
 
 final class TaskPresentationTests: XCTestCase {
+  func testIdleHasNoTaskPresentationAssets() {
+    XCTAssertNil(TaskPresentationState.idle.content)
+    XCTAssertNil(TaskPresentationState.idle.message)
+  }
+
+  func testOnlyCompletionStatesHaveTaskIcons() {
+    XCTAssertEqual(
+      TaskPresentationState.executing("Opening Safari...").content,
+      TaskPresentationContent(
+        indicator: nil,
+        message: "Opening Safari..."
+      )
+    )
+    XCTAssertEqual(
+      TaskPresentationState.success("Safari Opened").content?.indicator,
+      "✓"
+    )
+    XCTAssertEqual(
+      TaskPresentationState.failure("Unable to open Safari.").content?.indicator,
+      "⚠"
+    )
+  }
+
   @MainActor
   func testTaskPromptsBypassConversationHistory() {
     let conversation = ConversationViewModel()

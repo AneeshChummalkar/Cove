@@ -87,11 +87,7 @@ final class CapsuleView: NSView {
       ChatView(viewModel: conversationViewModel, showsComposer: false)
     )
   )
-  private lazy var taskHostingView = NSHostingView(
-    rootView: AnyView(
-      TaskPresentationView(viewModel: taskPresentationViewModel)
-    )
-  )
+  private var taskHostingView: NSHostingView<AnyView>?
   private let compactTitle = NSTextField(labelWithString: "● Cove")
   private let expandedTitle = NSTextField(labelWithString: "Cove")
   private let expandedSubtitle = NSTextField(labelWithString: "Ready near the notch")
@@ -154,8 +150,6 @@ final class CapsuleView: NSView {
     )
     chatHostingView.translatesAutoresizingMaskIntoConstraints = false
     chatHostingView.isHidden = true
-    taskHostingView.translatesAutoresizingMaskIntoConstraints = false
-    taskHostingView.isHidden = true
     compactTitle.translatesAutoresizingMaskIntoConstraints = false
     compactTitle.alignment = .center
     compactTitle.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -332,9 +326,14 @@ final class CapsuleView: NSView {
 
   private func setTaskVisible(_ isVisible: Bool) {
     if isVisible {
-      guard taskHostingView.superview == nil else { return }
+      guard taskHostingView == nil else { return }
 
-      taskHostingView.isHidden = false
+      let taskHostingView = NSHostingView(
+        rootView: AnyView(
+          TaskPresentationView(viewModel: taskPresentationViewModel)
+        )
+      )
+      taskHostingView.translatesAutoresizingMaskIntoConstraints = false
       addSubview(taskHostingView, positioned: .below, relativeTo: settingsButton)
       NSLayoutConstraint.activate([
         taskHostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -342,9 +341,10 @@ final class CapsuleView: NSView {
         taskHostingView.topAnchor.constraint(equalTo: topAnchor),
         taskHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
       ])
+      self.taskHostingView = taskHostingView
     } else {
-      taskHostingView.removeFromSuperview()
-      taskHostingView.isHidden = true
+      taskHostingView?.removeFromSuperview()
+      taskHostingView = nil
     }
   }
 
