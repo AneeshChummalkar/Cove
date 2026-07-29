@@ -70,14 +70,26 @@ private struct SpringFrame {
 final class CapsuleView: NSView {
   let settingsButton = NSButton()
   var onSettingsPressed: ((NSButton) -> Void)?
+  var onTaskPresentationStarted: (() -> Void)?
+  var onTaskPresentationFinished: (() -> Void)?
 
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
   private let hoverPromptHostingView = NSHostingView(rootView: AnyView(EmptyView()))
   private let conversationViewModel = ConversationViewModel()
+  private let taskPresentationViewModel = TaskPresentationViewModel()
+  private lazy var promptSubmissionCoordinator = PromptSubmissionCoordinator(
+    conversationViewModel: conversationViewModel,
+    taskPresentationViewModel: taskPresentationViewModel
+  )
   private lazy var chatHostingView = NSHostingView(
     rootView: AnyView(
       ChatView(viewModel: conversationViewModel, showsComposer: false)
+    )
+  )
+  private lazy var taskHostingView = NSHostingView(
+    rootView: AnyView(
+      TaskPresentationView(viewModel: taskPresentationViewModel)
     )
   )
   private let compactTitle = NSTextField(labelWithString: "● Cove")
@@ -85,6 +97,7 @@ final class CapsuleView: NSView {
   private let expandedSubtitle = NSTextField(labelWithString: "Ready near the notch")
   private let statusPill = NSTextField(labelWithString: "idle")
   private var modeCancellable: AnyCancellable?
+  private var taskPresentationCancellable: AnyCancellable?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -97,6 +110,10 @@ final class CapsuleView: NSView {
   }
 
   private func buildView() {
+    taskPresentationViewModel.onPresentationFinished = { [weak self] in
+      self?.onTaskPresentationFinished?()
+    }
+
     wantsLayer = true
     layer?.cornerRadius = compactPanelHeight / 2
     layer?.cornerCurve = .continuous
@@ -128,8 +145,7 @@ final class CapsuleView: NSView {
       HoverPromptModeView(
         viewModel: CoveViewModel.shared,
         onSubmit: { [weak self] text in
-          self?.conversationViewModel.sendMessage(text)
-          CoveViewModel.shared.openChat()
+          self?.submit(text)
         },
         onDismiss: {
           CoveViewModel.shared.returnToIdle()
@@ -138,6 +154,8 @@ final class CapsuleView: NSView {
     )
     chatHostingView.translatesAutoresizingMaskIntoConstraints = false
     chatHostingView.isHidden = true
+    taskHostingView.translatesAutoresizingMaskIntoConstraints = false
+    taskHostingView.isHidden = true
     compactTitle.translatesAutoresizingMaskIntoConstraints = false
     compactTitle.alignment = .center
     compactTitle.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -221,9 +239,25 @@ final class CapsuleView: NSView {
       .sink { [weak self] mode in
         self?.render(mode: mode)
       }
+
+    taskPresentationCancellable = taskPresentationViewModel.$state
+      .removeDuplicates()
+      .sink { [weak self] _ in
+        self?.render(mode: CoveViewModel.shared.currentMode)
+      }
   }
 
   private func render(mode: CoveMode) {
+    let isPresentingTask = taskPresentationViewModel.state != .idle
+    if isPresentingTask {
+      setHoverPromptVisible(false)
+      setChatVisible(false)
+      setTaskVisible(true)
+      setCapsuleLabelsHidden(true)
+      return
+    }
+
+    setTaskVisible(false)
     switch mode {
     case .hoverPrompt:
       setChatVisible(false)
@@ -237,6 +271,16 @@ final class CapsuleView: NSView {
     }
 
     setCapsuleLabelsHidden(mode == .hoverPrompt || mode == .chat)
+  }
+
+  private func submit(_ text: String) {
+    switch promptSubmissionCoordinator.submit(text) {
+    case .task:
+      CoveViewModel.shared.returnToIdle()
+      onTaskPresentationStarted?()
+    case .conversation:
+      CoveViewModel.shared.openChat()
+    }
   }
 
   private func setHoverPromptVisible(_ isVisible: Bool) {
@@ -279,6 +323,24 @@ final class CapsuleView: NSView {
     } else {
       chatHostingView.removeFromSuperview()
       chatHostingView.isHidden = true
+    }
+  }
+
+  private func setTaskVisible(_ isVisible: Bool) {
+    if isVisible {
+      guard taskHostingView.superview == nil else { return }
+
+      taskHostingView.isHidden = false
+      addSubview(taskHostingView, positioned: .below, relativeTo: settingsButton)
+      NSLayoutConstraint.activate([
+        taskHostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+        taskHostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        taskHostingView.topAnchor.constraint(equalTo: topAnchor),
+        taskHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
+      ])
+    } else {
+      taskHostingView.removeFromSuperview()
+      taskHostingView.isHidden = true
     }
   }
 
@@ -338,6 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var applicationActiveBeforePrompt: NSRunningApplication?
   private var overlayState: OverlayState = .compact
   private var isHovering = false
+  private var suppressesHoverUntilExit = false
   private var lastLoggedNotchDescription = ""
   private var springFrame: SpringFrame?
   private var springVelocity = SpringFrame(NSRect.zero)
@@ -423,6 +486,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       print("[Settings] AppDelegate gear handler entered:", String(describing: ObjectIdentifier(self)))
       self.showSettingsWindow()
+    }
+    capsuleView.onTaskPresentationStarted = { [weak self] in
+      self?.setOverlayState(.expanded)
+    }
+    capsuleView.onTaskPresentationFinished = { [weak self] in
+      guard let self else { return }
+      suppressesHoverUntilExit = true
+      isHovering = false
+      setOverlayState(.compact)
+      Task { @MainActor in
+        CoveViewModel.shared.returnToIdle()
+      }
     }
     print("[Settings] Gear handler installed on CapsuleView:", [
       "appDelegate": String(describing: ObjectIdentifier(self)),
@@ -581,7 +656,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let isOverSettings = settingsFrameOnScreen.contains(mouseLocation)
       let hoverFrame = panel.frame.insetBy(dx: -hoverSlop, dy: -hoverSlop)
       let shouldPreserveCompactSettingsClick = overlayState == .compact && isOverSettings
-      let nextHoverState = hoverFrame.contains(mouseLocation) &&
+      let isInsideHoverFrame = hoverFrame.contains(mouseLocation)
+      if suppressesHoverUntilExit && !isInsideHoverFrame {
+        suppressesHoverUntilExit = false
+      }
+      let nextHoverState = isInsideHoverFrame &&
+        !suppressesHoverUntilExit &&
         !shouldPreserveCompactSettingsClick
 
       if !isSettingsPresented && isHovering != nextHoverState {

@@ -17,17 +17,7 @@ final class ConversationViewModel: ObservableObject {
   @Published private(set) var messages: [ConversationMessage] = []
   @Published private(set) var isTyping = false
 
-  private let intentRouter: IntentRouter
-  private let taskExecutor: TaskExecutor
   private var mockReplyTask: Task<Void, Never>?
-
-  init(
-    intentRouter: IntentRouter = IntentRouter(),
-    taskExecutor: TaskExecutor = TaskExecutor()
-  ) {
-    self.intentRouter = intentRouter
-    self.taskExecutor = taskExecutor
-  }
 
   deinit {
     mockReplyTask?.cancel()
@@ -41,19 +31,9 @@ final class ConversationViewModel: ObservableObject {
     let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
 
-    let intent = intentRouter.routeAndLog(text)
     draft = ""
     messages.append(ConversationMessage(role: .user, text: text))
-
-    switch intent {
-    case .task(let task):
-      let result = taskExecutor.execute(task)
-      if let displayText = result.displayText {
-        appendAssistantMessage(displayText)
-      }
-    case .conversation:
-      scheduleMockReply(to: text)
-    }
+    scheduleMockReply(to: text)
   }
 
   func appendAssistantMessage(_ text: String) {

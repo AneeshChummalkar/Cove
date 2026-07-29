@@ -1,0 +1,82 @@
+import XCTest
+@testable import CoveNotchOverlay
+
+final class TaskPresentationTests: XCTestCase {
+  @MainActor
+  func testTaskPromptsBypassConversationHistory() {
+    let conversation = ConversationViewModel()
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(log: { _ in }, launchSafari: { true })
+    )
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation
+    )
+
+    for prompt in [
+      "open safari",
+      "launch safari",
+      "weather",
+      "open chrome",
+      "open finder"
+    ] {
+      coordinator.submit(prompt)
+      XCTAssertTrue(conversation.messages.isEmpty)
+    }
+  }
+
+  @MainActor
+  func testConversationUsesChatAndBypassesTaskPresentation() {
+    let conversation = ConversationViewModel()
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(log: { _ in }, launchSafari: { true })
+    )
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation
+    )
+
+    coordinator.submit("hello")
+
+    XCTAssertEqual(conversation.messages.map(\.text), ["hello"])
+    XCTAssertTrue(conversation.isTyping)
+    XCTAssertEqual(presentation.state, .idle)
+  }
+
+  @MainActor
+  func testSafariPresentsExecutingThenSuccessAndCollapses() async {
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(log: { _ in }, launchSafari: { true }),
+      resultDisplayDurationNanoseconds: 50_000_000
+    )
+    var didFinish = false
+    presentation.onPresentationFinished = {
+      didFinish = true
+    }
+
+    presentation.present(.openApp("Safari"))
+    XCTAssertEqual(presentation.state, .executing("Opening Safari..."))
+
+    try? await Task.sleep(nanoseconds: 10_000_000)
+    XCTAssertEqual(presentation.state, .success("Safari Opened"))
+
+    try? await Task.sleep(nanoseconds: 70_000_000)
+    XCTAssertEqual(presentation.state, .idle)
+    XCTAssertTrue(didFinish)
+  }
+
+  @MainActor
+  func testSafariFailurePresentation() async {
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(log: { _ in }, launchSafari: { false })
+    )
+
+    presentation.present(.openApp("Safari"))
+    try? await Task.sleep(nanoseconds: 10_000_000)
+
+    XCTAssertEqual(
+      presentation.state,
+      .failure("Unable to open Safari.")
+    )
+  }
+}

@@ -85,55 +85,6 @@ final class TaskExecutorTests: XCTestCase {
     )
   }
 
-  @MainActor
-  func testConversationBypassesTaskExecutor() {
-    var executionLogs: [String] = []
-    let executor = TaskExecutor(log: { executionLogs.append($0) })
-    let viewModel = ConversationViewModel(taskExecutor: executor)
-
-    viewModel.sendMessage("Tell me a joke")
-
-    XCTAssertTrue(executionLogs.isEmpty)
-    XCTAssertTrue(viewModel.isTyping)
-    XCTAssertEqual(
-      viewModel.messages.map(\.text),
-      ["Tell me a joke"]
-    )
-  }
-
-  @MainActor
-  func testTaskResultsAppearInConversation() {
-    let viewModel = ConversationViewModel(
-      taskExecutor: TaskExecutor(
-        log: { _ in },
-        launchSafari: { true }
-      )
-    )
-
-    let expectations: [(input: String, response: String)] = [
-      ("weather", "Preparing weather…"),
-      ("open safari", "Opened Safari"),
-      ("launch safari", "Opened Safari"),
-      ("open chrome", "Opening Chrome…"),
-      ("open finder", "Opening Finder…")
-    ]
-
-    for expectation in expectations {
-      viewModel.clearConversation()
-      viewModel.sendMessage(expectation.input)
-
-      XCTAssertFalse(viewModel.isTyping)
-      XCTAssertEqual(
-        viewModel.messages.map(\.text),
-        [expectation.input, expectation.response]
-      )
-      XCTAssertEqual(
-        viewModel.messages.map(\.role),
-        [.user, .assistant]
-      )
-    }
-  }
-
   func testOnlyTextualTaskResultsHaveDisplayText() {
     XCTAssertEqual(TaskResult.status("Working…").displayText, "Working…")
     XCTAssertEqual(TaskResult.conversation("Done").displayText, "Done")
