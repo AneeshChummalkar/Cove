@@ -45,9 +45,17 @@ final class TaskPresentationTests: XCTestCase {
 
   @MainActor
   func testSafariPresentsExecutingThenSuccessAndCollapses() async {
+    var didExecute = false
     let presentation = TaskPresentationViewModel(
-      executor: TaskExecutor(log: { _ in }, launchSafari: { true }),
-      resultDisplayDurationNanoseconds: 50_000_000
+      executor: TaskExecutor(
+        log: { _ in },
+        launchSafari: {
+          didExecute = true
+          return true
+        }
+      ),
+      minimumExecutionDurationNanoseconds: 40_000_000,
+      resultDisplayDurationNanoseconds: 60_000_000
     )
     var didFinish = false
     presentation.onPresentationFinished = {
@@ -57,7 +65,11 @@ final class TaskPresentationTests: XCTestCase {
     presentation.present(.openApp("Safari"))
     XCTAssertEqual(presentation.state, .executing("Opening Safari..."))
 
-    try? await Task.sleep(nanoseconds: 10_000_000)
+    try? await Task.sleep(nanoseconds: 15_000_000)
+    XCTAssertTrue(didExecute)
+    XCTAssertEqual(presentation.state, .executing("Opening Safari..."))
+
+    try? await Task.sleep(nanoseconds: 40_000_000)
     XCTAssertEqual(presentation.state, .success("Safari Opened"))
 
     try? await Task.sleep(nanoseconds: 70_000_000)
@@ -68,7 +80,8 @@ final class TaskPresentationTests: XCTestCase {
   @MainActor
   func testSafariFailurePresentation() async {
     let presentation = TaskPresentationViewModel(
-      executor: TaskExecutor(log: { _ in }, launchSafari: { false })
+      executor: TaskExecutor(log: { _ in }, launchSafari: { false }),
+      minimumExecutionDurationNanoseconds: 1_000_000
     )
 
     presentation.present(.openApp("Safari"))

@@ -237,18 +237,22 @@ final class CapsuleView: NSView {
     modeCancellable = CoveViewModel.shared.$currentMode
       .removeDuplicates()
       .sink { [weak self] mode in
-        self?.render(mode: mode)
+        guard let self else { return }
+        render(mode: mode, taskState: taskPresentationViewModel.state)
       }
 
     taskPresentationCancellable = taskPresentationViewModel.$state
       .removeDuplicates()
-      .sink { [weak self] _ in
-        self?.render(mode: CoveViewModel.shared.currentMode)
+      .sink { [weak self] taskState in
+        self?.render(
+          mode: CoveViewModel.shared.currentMode,
+          taskState: taskState
+        )
       }
   }
 
-  private func render(mode: CoveMode) {
-    let isPresentingTask = taskPresentationViewModel.state != .idle
+  private func render(mode: CoveMode, taskState: TaskPresentationState) {
+    let isPresentingTask = taskState != .idle
     if isPresentingTask {
       setHoverPromptVisible(false)
       setChatVisible(false)
