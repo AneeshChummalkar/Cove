@@ -60,6 +60,8 @@ final class TaskPresentationViewModel: ObservableObject {
       return "Preparing weather..."
     case .openApp(let appName):
       return "Opening \(appName)..."
+    case .fileOperation, .confirmFileOperation:
+      return "Working with files..."
     }
   }
 
@@ -69,8 +71,8 @@ final class TaskPresentationViewModel: ObservableObject {
   ) -> TaskPresentationState {
     switch result {
     case .status(let message):
-      if task == .openApp("Safari"), message == "Opened Safari" {
-        return .success("Safari Opened")
+      if case .openApp(let appName) = task, message == "Opened \(appName)" {
+        return .success("\(appName) Opened")
       }
       return .success(message)
     case .conversation(let message):

@@ -12,52 +12,57 @@ final class TaskExecutorTests: XCTestCase {
     XCTAssertEqual(logs, ["Executing Weather Task"])
   }
 
-  func testSafariLaunchSuccessReturnsOpenedStatus() {
+  func testApplicationLaunchSuccessReturnsOpenedStatus() {
     var logs: [String] = []
-    var launchCount = 0
+    var launchedApplications: [String] = []
     let executor = TaskExecutor(
       log: { logs.append($0) },
-      launchSafari: {
-        launchCount += 1
-        return true
+      openResolver: { appName in
+        launchedApplications.append(appName)
+        return .status("\(appName) Opened")
       }
     )
 
-    let result = executor.execute(.openApp("Safari"))
+    let result = executor.execute(.openApp("Spotify"))
 
-    XCTAssertEqual(result, .status("Opened Safari"))
-    XCTAssertEqual(launchCount, 1)
-    XCTAssertEqual(logs, ["Executing OpenApp(Safari)"])
+    XCTAssertEqual(result, .status("Spotify Opened"))
+    XCTAssertEqual(launchedApplications, ["Spotify"])
+    XCTAssertEqual(logs, ["Executing OpenApp(Spotify)"])
   }
 
-  func testSafariLaunchFailureReturnsError() {
+  func testApplicationLaunchFailureReturnsError() {
     let executor = TaskExecutor(
       log: { _ in },
-      launchSafari: { false }
+      openResolver: { _ in
+        .error("Could not find application, file, folder, or website.")
+      }
     )
 
-    let result = executor.execute(.openApp("Safari"))
+    let result = executor.execute(.openApp("Missing App"))
 
-    XCTAssertEqual(result, .error("Unable to open Safari."))
+    XCTAssertEqual(
+      result,
+      .error("Could not find application, file, folder, or website.")
+    )
   }
 
-  func testPlaceholderAppTasksRemainUnchanged() {
+  func testEveryApplicationUsesGenericLauncher() {
     var logs: [String] = []
-    var didLaunchSafari = false
+    var launchedApplications: [String] = []
     let executor = TaskExecutor(
       log: { logs.append($0) },
-      launchSafari: {
-        didLaunchSafari = true
-        return true
+      openResolver: { appName in
+        launchedApplications.append(appName)
+        return .status("\(appName) Opened")
       }
     )
 
     let chromeResult = executor.execute(.openApp("Chrome"))
     let finderResult = executor.execute(.openApp("Finder"))
 
-    XCTAssertEqual(chromeResult, .status("Opening Chrome…"))
-    XCTAssertEqual(finderResult, .status("Opening Finder…"))
-    XCTAssertFalse(didLaunchSafari)
+    XCTAssertEqual(chromeResult, .status("Chrome Opened"))
+    XCTAssertEqual(finderResult, .status("Finder Opened"))
+    XCTAssertEqual(launchedApplications, ["Chrome", "Finder"])
     XCTAssertEqual(
       logs,
       [
@@ -92,13 +97,13 @@ final class TaskExecutorTests: XCTestCase {
     XCTAssertNil(TaskResult.nativeCard(NativeCard(title: "Weather")).displayText)
   }
 
-  func testRealSafariLaunchWhenEnabled() throws {
+  func testRealApplicationLaunchWhenEnabled() throws {
     try XCTSkipUnless(
-      ProcessInfo.processInfo.environment["COVE_RUN_SAFARI_INTEGRATION_TEST"] == "1"
+      ProcessInfo.processInfo.environment["COVE_RUN_APPLICATION_INTEGRATION_TEST"] == "1"
     )
 
     let result = TaskExecutor(log: { _ in }).execute(.openApp("Safari"))
 
-    XCTAssertEqual(result, .status("Opened Safari"))
+    XCTAssertEqual(result, .status("Safari Opened"))
   }
 }

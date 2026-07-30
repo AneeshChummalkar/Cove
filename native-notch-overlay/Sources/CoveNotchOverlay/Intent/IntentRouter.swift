@@ -8,25 +8,44 @@ enum CoveIntent: Equatable {
 enum TaskType: Equatable {
   case weather
   case openApp(String)
+  case fileOperation(FileOperation)
+  case confirmFileOperation
 }
 
 struct IntentRouter {
   func route(_ input: String) -> CoveIntent {
-    let normalizedInput = input
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
+    let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedInput = trimmedInput.lowercased()
 
-    switch normalizedInput {
-    case "open safari", "launch safari":
-      return .task(.openApp("Safari"))
-    case "open chrome":
-      return .task(.openApp("Chrome"))
-    case "open finder":
-      return .task(.openApp("Finder"))
-    default:
-      let words = normalizedInput.split { !$0.isLetter }
-      return words.contains("weather") ? .task(.weather) : .conversation
+    for command in ["open ", "launch "] where normalizedInput.hasPrefix(command) {
+      let appName = normalizedInput
+        .dropFirst(command.count)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+      if !appName.isEmpty {
+        return .task(.openApp(appName.localizedCapitalized))
+      }
     }
+
+    for command in ["play ", "search "] where normalizedInput.hasPrefix(command) {
+      let subject = normalizedInput
+        .dropFirst(command.count)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if !subject.isEmpty {
+        return .task(.openApp("\(command)\(subject)".localizedCapitalized))
+      }
+    }
+
+    if ["yes", "confirm", "yes, delete it", "yes delete it"].contains(normalizedInput) {
+      return .task(.confirmFileOperation)
+    }
+
+    if let operation = FileOperation.parse(trimmedInput) {
+      return .task(.fileOperation(operation))
+    }
+
+    let words = normalizedInput.split { !$0.isLetter }
+    return words.contains("weather") ? .task(.weather) : .conversation
   }
 
   @discardableResult
@@ -55,6 +74,10 @@ private extension TaskType {
       return "weather"
     case .openApp(let appName):
       return "openApp(\(appName))"
+    case .fileOperation(let operation):
+      return "fileOperation(\(operation))"
+    case .confirmFileOperation:
+      return "confirmFileOperation"
     }
   }
 }

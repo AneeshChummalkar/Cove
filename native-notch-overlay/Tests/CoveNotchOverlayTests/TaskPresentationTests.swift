@@ -29,7 +29,7 @@ final class TaskPresentationTests: XCTestCase {
   func testTaskPromptsBypassConversationHistory() {
     let conversation = ConversationViewModel()
     let presentation = TaskPresentationViewModel(
-      executor: TaskExecutor(log: { _ in }, launchSafari: { true })
+      executor: TaskExecutor(log: { _ in }, openResolver: { .status("\($0) Opened") })
     )
     let coordinator = PromptSubmissionCoordinator(
       conversationViewModel: conversation,
@@ -52,7 +52,7 @@ final class TaskPresentationTests: XCTestCase {
   func testConversationUsesChatAndBypassesTaskPresentation() {
     let conversation = ConversationViewModel()
     let presentation = TaskPresentationViewModel(
-      executor: TaskExecutor(log: { _ in }, launchSafari: { true })
+      executor: TaskExecutor(log: { _ in }, openResolver: { .status("\($0) Opened") })
     )
     let coordinator = PromptSubmissionCoordinator(
       conversationViewModel: conversation,
@@ -72,9 +72,9 @@ final class TaskPresentationTests: XCTestCase {
     let presentation = TaskPresentationViewModel(
       executor: TaskExecutor(
         log: { _ in },
-        launchSafari: {
+        openResolver: { appName in
           didExecute = true
-          return true
+          return .status("\(appName) Opened")
         }
       ),
       minimumExecutionDurationNanoseconds: 40_000_000,
@@ -103,7 +103,10 @@ final class TaskPresentationTests: XCTestCase {
   @MainActor
   func testSafariFailurePresentation() async {
     let presentation = TaskPresentationViewModel(
-      executor: TaskExecutor(log: { _ in }, launchSafari: { false }),
+      executor: TaskExecutor(
+        log: { _ in },
+        openResolver: { _ in .error("Unable to open Safari.") }
+      ),
       minimumExecutionDurationNanoseconds: 1_000_000
     )
 
