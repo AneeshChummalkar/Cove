@@ -29,6 +29,43 @@ final class NotchPanel: NSPanel {
   override var canBecomeMain: Bool { false }
   override var acceptsFirstResponder: Bool { allowsKeyInteraction }
 
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    guard
+      modifiers.contains(.command),
+      let key = event.charactersIgnoringModifiers?.lowercased(),
+      let action = editingAction(for: key, modifiers: modifiers),
+      let firstResponder,
+      firstResponder.tryToPerform(action, with: nil)
+    else {
+      return super.performKeyEquivalent(with: event)
+    }
+
+    return true
+  }
+
+  private func editingAction(
+    for key: String,
+    modifiers: NSEvent.ModifierFlags
+  ) -> Selector? {
+    switch key {
+    case "c":
+      return #selector(NSText.copy(_:))
+    case "v":
+      return #selector(NSText.paste(_:))
+    case "x":
+      return #selector(NSText.cut(_:))
+    case "a":
+      return #selector(NSText.selectAll(_:))
+    case "z" where modifiers.contains(.shift):
+      return Selector(("redo:"))
+    case "z":
+      return Selector(("undo:"))
+    default:
+      return nil
+    }
+  }
+
   override func performDrag(with event: NSEvent) {}
 
   override func mouseDown(with event: NSEvent) {
@@ -72,9 +109,12 @@ final class CapsuleView: NSView {
   var onSettingsPressed: ((NSButton) -> Void)?
   var onTaskPresentationStarted: (() -> Void)?
   var onTaskPresentationFinished: (() -> Void)?
+  var onTextEditingChanged: ((Bool) -> Void)?
+  var onProcessingChanged: ((Bool) -> Void)?
 
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
+  private let thinkingBorderView = ThinkingBorderView()
   private let hoverPromptHostingView = NSHostingView(rootView: AnyView(EmptyView()))
   private let conversationViewModel = ConversationViewModel()
   private let taskPresentationViewModel = TaskPresentationViewModel()
@@ -94,6 +134,11 @@ final class CapsuleView: NSView {
   private let statusPill = NSTextField(labelWithString: "idle")
   private var modeCancellable: AnyCancellable?
   private var taskPresentationCancellable: AnyCancellable?
+  private var taskActivityCancellable: AnyCancellable?
+  private var conversationTypingCancellable: AnyCancellable?
+  private var taskPresentationState: TaskPresentationState = .idle
+  private var taskActivityKind: TaskActivityKind?
+  private var isConversationThinking = false
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -133,6 +178,8 @@ final class CapsuleView: NSView {
     tintView.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
     tintView.layer?.masksToBounds = true
 
+    thinkingBorderView.translatesAutoresizingMaskIntoConstraints = false
+
     hoverPromptHostingView.translatesAutoresizingMaskIntoConstraints = false
     hoverPromptHostingView.isHidden = true
     hoverPromptHostingView.wantsLayer = true
@@ -145,6 +192,9 @@ final class CapsuleView: NSView {
         },
         onDismiss: {
           CoveViewModel.shared.returnToIdle()
+        },
+        onEditingChanged: { [weak self] isEditing in
+          self?.onTextEditingChanged?(isEditing)
         }
       )
     )
@@ -195,6 +245,7 @@ final class CapsuleView: NSView {
     addSubview(expandedTitle)
     addSubview(expandedSubtitle)
     addSubview(statusPill)
+    addSubview(thinkingBorderView, positioned: .above, relativeTo: tintView)
     addSubview(settingsButton)
 
     NSLayoutConstraint.activate([
@@ -225,7 +276,12 @@ final class CapsuleView: NSView {
       settingsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
       settingsButton.centerYAnchor.constraint(equalTo: centerYAnchor),
       settingsButton.widthAnchor.constraint(equalToConstant: settingsButtonSize),
-      settingsButton.heightAnchor.constraint(equalToConstant: settingsButtonSize)
+      settingsButton.heightAnchor.constraint(equalToConstant: settingsButtonSize),
+
+      thinkingBorderView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      thinkingBorderView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      thinkingBorderView.topAnchor.constraint(equalTo: topAnchor),
+      thinkingBorderView.bottomAnchor.constraint(equalTo: bottomAnchor)
     ])
 
     modeCancellable = CoveViewModel.shared.$currentMode
@@ -238,11 +294,44 @@ final class CapsuleView: NSView {
     taskPresentationCancellable = taskPresentationViewModel.$state
       .removeDuplicates()
       .sink { [weak self] taskState in
+        self?.taskPresentationState = taskState
         self?.render(
           mode: CoveViewModel.shared.currentMode,
           taskState: taskState
         )
+        self?.updateThinkingBorder()
       }
+
+    taskActivityCancellable = taskPresentationViewModel.$activityKind
+      .removeDuplicates()
+      .sink { [weak self] activityKind in
+        self?.taskActivityKind = activityKind
+        self?.updateThinkingBorder()
+      }
+
+    conversationTypingCancellable = conversationViewModel.$isTyping
+      .removeDuplicates()
+      .sink { [weak self] isThinking in
+        self?.isConversationThinking = isThinking
+        self?.updateThinkingBorder()
+      }
+  }
+
+  private func updateThinkingBorder() {
+    let tone: ThinkingBorderTone?
+    switch taskPresentationState {
+    case .thinking, .executing:
+      tone = taskActivityKind == .search ? .yellow : .green
+    case .failure:
+      tone = .red
+    case .idle, .success:
+      tone = isConversationThinking ? .blue : nil
+    }
+
+    thinkingBorderView.setTone(tone)
+    onProcessingChanged?(
+      taskPresentationState != .idle || isConversationThinking
+    )
   }
 
   private func render(mode: CoveMode, taskState: TaskPresentationState) {
@@ -371,6 +460,7 @@ final class CapsuleView: NSView {
     visualEffectView.layer?.cornerRadius = radius
     tintView.layer?.cornerRadius = radius
     tintView.layer?.backgroundColor = tintColor
+    thinkingBorderView.setCornerRadius(radius)
 
     if animated {
       NSAnimationContext.runAnimationGroup { context in
@@ -404,6 +494,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var applicationActiveBeforePrompt: NSRunningApplication?
   private var overlayState: OverlayState = .compact
   private var isHovering = false
+  private var isEditingText = false
+  private var isProcessing = false
   private var suppressesHoverUntilExit = false
   private var lastLoggedNotchDescription = ""
   private var springFrame: SpringFrame?
@@ -436,6 +528,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       keyEquivalent: "q"
     )
     appMenuItem.submenu = appMenu
+
+    let editMenuItem = NSMenuItem()
+    mainMenu.addItem(editMenuItem)
+
+    let editMenu = NSMenu(title: "Edit")
+    editMenu.addItem(
+      withTitle: "Undo",
+      action: Selector(("undo:")),
+      keyEquivalent: "z"
+    )
+
+    let redoItem = editMenu.addItem(
+      withTitle: "Redo",
+      action: Selector(("redo:")),
+      keyEquivalent: "z"
+    )
+    redoItem.keyEquivalentModifierMask = [.command, .shift]
+
+    editMenu.addItem(.separator())
+    editMenu.addItem(
+      withTitle: "Cut",
+      action: #selector(NSText.cut(_:)),
+      keyEquivalent: "x"
+    )
+    editMenu.addItem(
+      withTitle: "Copy",
+      action: #selector(NSText.copy(_:)),
+      keyEquivalent: "c"
+    )
+    editMenu.addItem(
+      withTitle: "Paste",
+      action: #selector(NSText.paste(_:)),
+      keyEquivalent: "v"
+    )
+    editMenu.addItem(
+      withTitle: "Select All",
+      action: #selector(NSText.selectAll(_:)),
+      keyEquivalent: "a"
+    )
+    editMenuItem.submenu = editMenu
+
     NSApp.mainMenu = mainMenu
   }
 
@@ -501,6 +634,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       setOverlayState(.compact)
       Task { @MainActor in
         CoveViewModel.shared.returnToIdle()
+      }
+    }
+    capsuleView.onTextEditingChanged = { [weak self] isEditing in
+      self?.isEditingText = isEditing
+    }
+    capsuleView.onProcessingChanged = { [weak self] isProcessing in
+      guard let self else { return }
+      self.isProcessing = isProcessing
+      if isProcessing {
+        setOverlayState(.expanded)
       }
     }
     print("[Settings] Gear handler installed on CapsuleView:", [
@@ -661,12 +804,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let hoverFrame = panel.frame.insetBy(dx: -hoverSlop, dy: -hoverSlop)
       let shouldPreserveCompactSettingsClick = overlayState == .compact && isOverSettings
       let isInsideHoverFrame = hoverFrame.contains(mouseLocation)
+      let isTextEditorFocused = panel.firstResponder is NSTextView
+      if isEditingText != isTextEditorFocused {
+        isEditingText = isTextEditorFocused
+      }
       if suppressesHoverUntilExit && !isInsideHoverFrame {
         suppressesHoverUntilExit = false
       }
-      let nextHoverState = isInsideHoverFrame &&
-        !suppressesHoverUntilExit &&
-        !shouldPreserveCompactSettingsClick
+      let nextHoverState = isEditingText || isProcessing || (
+        isInsideHoverFrame &&
+          !suppressesHoverUntilExit &&
+          !shouldPreserveCompactSettingsClick
+      )
 
       if !isSettingsPresented && isHovering != nextHoverState {
         isHovering = nextHoverState
@@ -727,7 +876,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         "bundleIdentifier": app?.bundleIdentifier ?? "unknown",
         "pid": app?.processIdentifier ?? -1
       ])
+      self?.endEditingIfAnotherApplicationActivated(app)
       self?.updatePanelTransparency(for: app)
+    }
+  }
+
+  private func endEditingIfAnotherApplicationActivated(_ application: NSRunningApplication?) {
+    guard
+      isEditingText,
+      application?.processIdentifier != ProcessInfo.processInfo.processIdentifier
+    else {
+      return
+    }
+
+    isEditingText = false
+    isHovering = false
+    setOverlayState(.compact)
+    Task { @MainActor in
+      CoveViewModel.shared.returnToIdle()
     }
   }
 

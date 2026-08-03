@@ -331,6 +331,18 @@ struct UniversalOpenResolver {
     var applicationsByPath: [String: Application] = [:]
 
     for root in roots {
+      if let rootApplications = try? manager.contentsOfDirectory(
+        at: root,
+        includingPropertiesForKeys: [.localizedNameKey],
+        options: [.skipsHiddenFiles]
+      ) {
+        for url in rootApplications where url.pathExtension.lowercased() == "app" {
+          let name = (try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName)
+            ?? url.deletingPathExtension().lastPathComponent
+          applicationsByPath[url.standardizedFileURL.path] = (name, url)
+        }
+      }
+
       guard let enumerator = manager.enumerator(
         at: root,
         includingPropertiesForKeys: [.isApplicationKey, .isDirectoryKey],
@@ -346,6 +358,13 @@ struct UniversalOpenResolver {
         enumerator.skipDescendants()
       }
     }
+
+    if let safariURL = NSWorkspace.shared.urlForApplication(
+      withBundleIdentifier: "com.apple.Safari"
+    ) {
+      applicationsByPath[safariURL.standardizedFileURL.path] = ("Safari", safariURL)
+    }
+
     return Array(applicationsByPath.values)
   }
 

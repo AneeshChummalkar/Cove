@@ -3,20 +3,24 @@ import Foundation
 @MainActor
 final class TaskPresentationViewModel: ObservableObject {
   @Published private(set) var state: TaskPresentationState = .idle
+  @Published private(set) var activityKind: TaskActivityKind?
 
   var onPresentationFinished: (() -> Void)?
 
   private let executor: TaskExecutor
+  private let thinkingDisplayDurationNanoseconds: UInt64
   private let minimumExecutionDurationNanoseconds: UInt64
   private let resultDisplayDurationNanoseconds: UInt64
   private var presentationTask: Task<Void, Never>?
 
   init(
     executor: TaskExecutor = TaskExecutor(),
+    thinkingDisplayDurationNanoseconds: UInt64 = 220_000_000,
     minimumExecutionDurationNanoseconds: UInt64 = 750_000_000,
     resultDisplayDurationNanoseconds: UInt64 = 1_350_000_000
   ) {
     self.executor = executor
+    self.thinkingDisplayDurationNanoseconds = thinkingDisplayDurationNanoseconds
     self.minimumExecutionDurationNanoseconds = minimumExecutionDurationNanoseconds
     self.resultDisplayDurationNanoseconds = resultDisplayDurationNanoseconds
   }
@@ -27,13 +31,19 @@ final class TaskPresentationViewModel: ObservableObject {
 
   func present(_ task: TaskType) {
     presentationTask?.cancel()
-    let executionStartedAt = DispatchTime.now().uptimeNanoseconds
-    state = .executing(Self.executingMessage(for: task))
+    activityKind = Self.activityKind(for: task)
+    state = .thinking
+    let thinkingDuration = thinkingDisplayDurationNanoseconds
 
     presentationTask = Task { @MainActor [weak self] in
-      await Task.yield()
+      try? await Task.sleep(nanoseconds: thinkingDuration)
       guard !Task.isCancelled, let self else { return }
 
+      state = .executing(Self.executingMessage(for: task))
+      await Task.yield()
+      guard !Task.isCancelled else { return }
+
+      let executionStartedAt = DispatchTime.now().uptimeNanoseconds
       let result = executor.execute(task)
       let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
       if executionElapsed < minimumExecutionDurationNanoseconds {
@@ -49,8 +59,20 @@ final class TaskPresentationViewModel: ObservableObject {
       guard !Task.isCancelled else { return }
 
       state = .idle
+      activityKind = nil
       presentationTask = nil
       onPresentationFinished?()
+    }
+  }
+
+  private static func activityKind(for task: TaskType) -> TaskActivityKind {
+    switch task {
+    case .weather:
+      return .search
+    case .openApp(let name):
+      return name.lowercased().hasPrefix("search ") ? .search : .systemAction
+    case .fileOperation, .confirmFileOperation:
+      return .systemAction
     }
   }
 
@@ -83,4 +105,9 @@ final class TaskPresentationViewModel: ObservableObject {
       return .success("Task completed")
     }
   }
+}
+
+enum TaskActivityKind: Equatable {
+  case systemAction
+  case search
 }

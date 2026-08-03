@@ -9,6 +9,10 @@ final class TaskPresentationTests: XCTestCase {
 
   func testOnlyCompletionStatesHaveTaskIcons() {
     XCTAssertEqual(
+      TaskPresentationState.thinking.content,
+      TaskPresentationContent(indicator: nil, message: "Thinking…")
+    )
+    XCTAssertEqual(
       TaskPresentationState.executing("Opening Safari...").content,
       TaskPresentationContent(
         indicator: nil,
@@ -67,6 +71,25 @@ final class TaskPresentationTests: XCTestCase {
   }
 
   @MainActor
+  func testTaskActivityKindsDistinguishSystemAndSearchWork() {
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(log: { _ in }, openResolver: { .status("Opened \($0)") })
+    )
+
+    presentation.present(.openApp("Safari"))
+    XCTAssertEqual(presentation.activityKind, .systemAction)
+
+    presentation.present(.fileOperation(.createFolder("Projects")))
+    XCTAssertEqual(presentation.activityKind, .systemAction)
+
+    presentation.present(.weather)
+    XCTAssertEqual(presentation.activityKind, .search)
+
+    presentation.present(.openApp("Search Cove documentation"))
+    XCTAssertEqual(presentation.activityKind, .search)
+  }
+
+  @MainActor
   func testSafariPresentsExecutingThenSuccessAndCollapses() async {
     var didExecute = false
     let presentation = TaskPresentationViewModel(
@@ -77,6 +100,7 @@ final class TaskPresentationTests: XCTestCase {
           return .status("\(appName) Opened")
         }
       ),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
       minimumExecutionDurationNanoseconds: 40_000_000,
       resultDisplayDurationNanoseconds: 60_000_000
     )
@@ -86,7 +110,7 @@ final class TaskPresentationTests: XCTestCase {
     }
 
     presentation.present(.openApp("Safari"))
-    XCTAssertEqual(presentation.state, .executing("Opening Safari..."))
+    XCTAssertEqual(presentation.state, .thinking)
 
     try? await Task.sleep(nanoseconds: 15_000_000)
     XCTAssertTrue(didExecute)
@@ -107,6 +131,7 @@ final class TaskPresentationTests: XCTestCase {
         log: { _ in },
         openResolver: { _ in .error("Unable to open Safari.") }
       ),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
       minimumExecutionDurationNanoseconds: 1_000_000
     )
 

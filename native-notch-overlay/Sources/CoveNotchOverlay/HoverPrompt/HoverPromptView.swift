@@ -3,6 +3,7 @@ import SwiftUI
 struct HoverPromptView: View {
   let onSubmit: (String) -> Void
   let onDismiss: () -> Void
+  let onEditingChanged: (Bool) -> Void
 
   @State private var prompt = ""
   @FocusState private var isPromptFocused: Bool
@@ -21,6 +22,7 @@ struct HoverPromptView: View {
         .focused($isPromptFocused)
         .onSubmit(submitPrompt)
         .onExitCommand(perform: onDismiss)
+        .onChange(of: isPromptFocused, perform: onEditingChanged)
     }
     .padding(.leading, 16)
     .padding(.trailing, 52)
@@ -38,6 +40,9 @@ struct HoverPromptView: View {
           isPromptFocused = true
         }
       }
+      .onDisappear {
+        onEditingChanged(false)
+      }
   }
 
   private func submitPrompt() {
@@ -54,13 +59,15 @@ struct HoverPromptModeView: View {
 
   let onSubmit: (String) -> Void
   let onDismiss: () -> Void
+  let onEditingChanged: (Bool) -> Void
 
   var body: some View {
     ZStack {
       if viewModel.currentMode == .hoverPrompt {
         HoverPromptView(
           onSubmit: onSubmit,
-          onDismiss: onDismiss
+          onDismiss: onDismiss,
+          onEditingChanged: onEditingChanged
         )
         .padding(.horizontal, 10)
         .transition(
