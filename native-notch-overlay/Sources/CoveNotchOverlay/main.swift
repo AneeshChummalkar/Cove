@@ -24,6 +24,7 @@ enum OverlayState: String {
 
 final class NotchPanel: NSPanel {
   var allowsKeyInteraction = false
+  var onContentMouseDown: ((NSPoint) -> Void)?
 
   override var canBecomeKey: Bool { allowsKeyInteraction }
   override var canBecomeMain: Bool { false }
@@ -68,6 +69,13 @@ final class NotchPanel: NSPanel {
 
   override func performDrag(with event: NSEvent) {}
 
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown {
+      onContentMouseDown?(event.locationInWindow)
+    }
+    super.sendEvent(event)
+  }
+
   override func mouseDown(with event: NSEvent) {
     super.mouseDown(with: event)
   }
@@ -111,10 +119,10 @@ final class CapsuleView: NSView {
   var onTaskPresentationFinished: (() -> Void)?
   var onTextEditingChanged: ((Bool) -> Void)?
   var onProcessingChanged: ((Bool) -> Void)?
+  var onProcessingToneChanged: ((ThinkingBorderTone?) -> Void)?
 
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
-  private let thinkingBorderView = ThinkingBorderView()
   private let hoverPromptHostingView = NSHostingView(rootView: AnyView(EmptyView()))
   private let conversationViewModel = ConversationViewModel()
   private let taskPresentationViewModel = TaskPresentationViewModel()
@@ -177,8 +185,6 @@ final class CapsuleView: NSView {
     tintView.layer?.borderWidth = 1
     tintView.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
     tintView.layer?.masksToBounds = true
-
-    thinkingBorderView.translatesAutoresizingMaskIntoConstraints = false
 
     hoverPromptHostingView.translatesAutoresizingMaskIntoConstraints = false
     hoverPromptHostingView.isHidden = true
@@ -245,7 +251,6 @@ final class CapsuleView: NSView {
     addSubview(expandedTitle)
     addSubview(expandedSubtitle)
     addSubview(statusPill)
-    addSubview(thinkingBorderView, positioned: .above, relativeTo: tintView)
     addSubview(settingsButton)
 
     NSLayoutConstraint.activate([
@@ -276,12 +281,7 @@ final class CapsuleView: NSView {
       settingsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
       settingsButton.centerYAnchor.constraint(equalTo: centerYAnchor),
       settingsButton.widthAnchor.constraint(equalToConstant: settingsButtonSize),
-      settingsButton.heightAnchor.constraint(equalToConstant: settingsButtonSize),
-
-      thinkingBorderView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      thinkingBorderView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      thinkingBorderView.topAnchor.constraint(equalTo: topAnchor),
-      thinkingBorderView.bottomAnchor.constraint(equalTo: bottomAnchor)
+      settingsButton.heightAnchor.constraint(equalToConstant: settingsButtonSize)
     ])
 
     modeCancellable = CoveViewModel.shared.$currentMode
@@ -320,7 +320,9 @@ final class CapsuleView: NSView {
   private func updateThinkingBorder() {
     let tone: ThinkingBorderTone?
     switch taskPresentationState {
-    case .thinking, .executing:
+    case .thinking:
+      tone = .blue
+    case .executing:
       tone = taskActivityKind == .search ? .yellow : .green
     case .failure:
       tone = .red
@@ -328,7 +330,7 @@ final class CapsuleView: NSView {
       tone = isConversationThinking ? .blue : nil
     }
 
-    thinkingBorderView.setTone(tone)
+    onProcessingToneChanged?(tone)
     onProcessingChanged?(
       taskPresentationState != .idle || isConversationThinking
     )
@@ -362,7 +364,7 @@ final class CapsuleView: NSView {
 
   private func submit(_ text: String) {
     switch promptSubmissionCoordinator.submit(text) {
-    case .task:
+    case .task, .tasks:
       CoveViewModel.shared.returnToIdle()
       onTaskPresentationStarted?()
     case .conversation:
@@ -437,6 +439,36 @@ final class CapsuleView: NSView {
     }
   }
 
+  func focusPromptEditor(remainingAttempts: Int = 8) {
+    if
+      let window,
+      let textView = nativePromptTextView(in: self),
+      textView.window === window,
+      window.makeFirstResponder(textView)
+    {
+      return
+    }
+
+    guard remainingAttempts > 0 else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+      self?.focusPromptEditor(remainingAttempts: remainingAttempts - 1)
+    }
+  }
+
+  private func nativePromptTextView(in view: NSView) -> NativePromptTextView? {
+    if let textView = view as? NativePromptTextView {
+      return textView
+    }
+
+    for subview in view.subviews {
+      if let textView = nativePromptTextView(in: subview) {
+        return textView
+      }
+    }
+
+    return nil
+  }
+
   @objc private func settingsPressed() {
     print("Settings button pressed")
     let handler = onSettingsPressed
@@ -460,7 +492,6 @@ final class CapsuleView: NSView {
     visualEffectView.layer?.cornerRadius = radius
     tintView.layer?.cornerRadius = radius
     tintView.layer?.backgroundColor = tintColor
-    thinkingBorderView.setCornerRadius(radius)
 
     if animated {
       NSAnimationContext.runAnimationGroup { context in
@@ -482,9 +513,11 @@ final class CapsuleView: NSView {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private var panel: NotchPanel?
+  private var processingBorderView: ThinkingBorderView?
   private var capsuleView: CapsuleView?
   private var mouseTimer: Timer?
   private var animationTimer: Timer?
+  private var outsideClickMonitor: Any?
   private var workspaceObserver: NSObjectProtocol?
   private var screenObserver: NSObjectProtocol?
   private var settingsWindowController: SettingsWindowController?
@@ -495,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var overlayState: OverlayState = .compact
   private var isHovering = false
   private var isEditingText = false
+  private var isAwaitingPromptFocus = false
   private var isProcessing = false
   private var suppressesHoverUntilExit = false
   private var lastLoggedNotchDescription = ""
@@ -506,6 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     SettingsStore.shared.applyPersistedAppearance()
     configureApplicationMenu()
     createNotchPanel()
+    startOutsideClickMonitor()
     observeActiveApplicationChanges()
     observeScreenChanges()
   }
@@ -587,6 +622,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     mouseTimer?.invalidate()
     animationTimer?.invalidate()
 
+    if let outsideClickMonitor {
+      NSEvent.removeMonitor(outsideClickMonitor)
+    }
+
     if let workspaceObserver {
       NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
     }
@@ -637,7 +676,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     capsuleView.onTextEditingChanged = { [weak self] isEditing in
-      self?.isEditingText = isEditing
+      guard let self else { return }
+      isEditingText = isEditing
+      if isEditing {
+        isAwaitingPromptFocus = false
+      }
     }
     capsuleView.onProcessingChanged = { [weak self] isProcessing in
       guard let self else { return }
@@ -645,6 +688,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if isProcessing {
         setOverlayState(.expanded)
       }
+    }
+    capsuleView.onProcessingToneChanged = { [weak self] tone in
+      self?.processingBorderView?.setTone(tone)
     }
     print("[Settings] Gear handler installed on CapsuleView:", [
       "appDelegate": String(describing: ObjectIdentifier(self)),
@@ -675,6 +721,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     panel.titlebarAppearsTransparent = true
     panel.ignoresMouseEvents = true
     panel.alphaValue = activeAlpha
+    panel.onContentMouseDown = { [weak self] location in
+      self?.focusPromptForPanelClick(at: location)
+    }
+
+    let processingBorderView = ThinkingBorderView(
+      frame: capsuleView.bounds
+    )
+    processingBorderView.autoresizingMask = [.width, .height]
+    processingBorderView.updateFromCurrentPresentationBounds()
+    capsuleView.addSubview(processingBorderView, positioned: .above, relativeTo: nil)
 
     [
       NSWindow.ButtonType.closeButton,
@@ -686,6 +742,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     self.panel = panel
     self.capsuleView = capsuleView
+    self.processingBorderView = processingBorderView
     springFrame = SpringFrame(frame)
 
     Task { @MainActor [weak self] in
@@ -811,7 +868,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if suppressesHoverUntilExit && !isInsideHoverFrame {
         suppressesHoverUntilExit = false
       }
-      let nextHoverState = isEditingText || isProcessing || (
+      let nextHoverState = isEditingText || isAwaitingPromptFocus || isProcessing || (
         isInsideHoverFrame &&
           !suppressesHoverUntilExit &&
           !shouldPreserveCompactSettingsClick
@@ -847,6 +904,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     RunLoop.main.add(timer, forMode: .common)
   }
 
+  private func startOutsideClickMonitor() {
+    if let outsideClickMonitor {
+      NSEvent.removeMonitor(outsideClickMonitor)
+    }
+
+    outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    ) { [weak self] _ in
+      DispatchQueue.main.async {
+        self?.handleGlobalMouseDown(at: NSEvent.mouseLocation)
+      }
+    }
+  }
+
+  private func handleGlobalMouseDown(at location: NSPoint) {
+    guard let panel else { return }
+
+    if panel.frame.contains(location) {
+      if overlayState == .compact {
+        suppressesHoverUntilExit = false
+        isHovering = true
+        setOverlayState(.expanded)
+      }
+      requestPromptFocus()
+      return
+    }
+
+    dismissForOutsideClickIfNeeded(at: location)
+  }
+
+  private func focusPromptForPanelClick(at location: NSPoint) {
+    guard
+      overlayState == .expanded,
+      !isProcessing,
+      let capsuleView,
+      !capsuleView.settingsButton.frame.contains(location)
+    else { return }
+
+    requestPromptFocus()
+  }
+
+  private func requestPromptFocus() {
+    guard !isProcessing else { return }
+    isHovering = true
+    isAwaitingPromptFocus = true
+    Task { @MainActor [weak self] in
+      CoveViewModel.shared.showHoverPrompt()
+      self?.capsuleView?.focusPromptEditor()
+    }
+  }
+
+  private func dismissForOutsideClickIfNeeded(at location: NSPoint) {
+    guard
+      let panel,
+      overlayState == .expanded,
+      !panel.frame.contains(location),
+      !isProcessing,
+      !isSettingsPresented
+    else { return }
+
+    panel.makeFirstResponder(nil)
+    isEditingText = false
+    isAwaitingPromptFocus = false
+    isHovering = false
+    suppressesHoverUntilExit = true
+    applicationActiveBeforePrompt = nil
+    setOverlayState(.compact)
+
+    Task { @MainActor in
+      CoveViewModel.shared.returnToIdle()
+    }
+  }
+
   private func setPromptInteractionEnabled(_ isEnabled: Bool) {
     guard let panel else { return }
 
@@ -876,24 +1006,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         "bundleIdentifier": app?.bundleIdentifier ?? "unknown",
         "pid": app?.processIdentifier ?? -1
       ])
-      self?.endEditingIfAnotherApplicationActivated(app)
       self?.updatePanelTransparency(for: app)
-    }
-  }
-
-  private func endEditingIfAnotherApplicationActivated(_ application: NSRunningApplication?) {
-    guard
-      isEditingText,
-      application?.processIdentifier != ProcessInfo.processInfo.processIdentifier
-    else {
-      return
-    }
-
-    isEditingText = false
-    isHovering = false
-    setOverlayState(.compact)
-    Task { @MainActor in
-      CoveViewModel.shared.returnToIdle()
     }
   }
 
@@ -928,6 +1041,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let frame = panelFrame(for: overlayState, metrics: metrics)
 
     panel.setFrame(frame, display: true, animate: false)
+    syncProcessingBorderToCurrentPresentation()
     springFrame = SpringFrame(frame)
     logPanelFrame(frame, reason: "screen changed")
   }
@@ -993,6 +1107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       self.springFrame = frame
       panel.setFrame(frame.rect, display: true, animate: false)
+      self.syncProcessingBorderToCurrentPresentation()
 
       let remainingDistance =
         abs(frame.x - target.x) +
@@ -1007,6 +1122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       if remainingDistance < 0.7 && remainingVelocity < 0.7 {
         panel.setFrame(targetFrame, display: true, animate: false)
+        self.syncProcessingBorderToCurrentPresentation()
         self.springFrame = target
         self.springVelocity = SpringFrame(NSRect.zero)
         self.logPanelFrame(targetFrame, reason: "spring settled")
@@ -1016,6 +1132,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     animationTimer = timer
     RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func syncProcessingBorderToCurrentPresentation() {
+    guard
+      let capsuleView,
+      let processingBorderView
+    else { return }
+
+    capsuleView.layoutSubtreeIfNeeded()
+    let currentBounds = capsuleView.layer?.presentation()?.bounds ?? capsuleView.bounds
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    processingBorderView.frame = currentBounds
+    processingBorderView.updateFromCurrentPresentationBounds()
+    CATransaction.commit()
   }
 
   private static func spring(

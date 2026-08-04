@@ -21,6 +21,8 @@ final class PromptSubmissionCoordinator {
     switch intent {
     case .task(let task):
       taskPresentationViewModel.present(task)
+    case .tasks(let tasks):
+      taskPresentationViewModel.present(tasks)
     case .conversation:
       conversationViewModel.sendMessage(input)
     }

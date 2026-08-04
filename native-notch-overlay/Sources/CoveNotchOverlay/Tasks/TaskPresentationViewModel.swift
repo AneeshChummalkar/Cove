@@ -15,7 +15,7 @@ final class TaskPresentationViewModel: ObservableObject {
 
   init(
     executor: TaskExecutor = TaskExecutor(),
-    thinkingDisplayDurationNanoseconds: UInt64 = 220_000_000,
+    thinkingDisplayDurationNanoseconds: UInt64 = 650_000_000,
     minimumExecutionDurationNanoseconds: UInt64 = 750_000_000,
     resultDisplayDurationNanoseconds: UInt64 = 1_350_000_000
   ) {
@@ -30,33 +30,48 @@ final class TaskPresentationViewModel: ObservableObject {
   }
 
   func present(_ task: TaskType) {
+    present([task])
+  }
+
+  func present(_ tasks: [TaskType]) {
+    guard let firstTask = tasks.first else { return }
+
     presentationTask?.cancel()
-    activityKind = Self.activityKind(for: task)
+    activityKind = Self.activityKind(for: firstTask)
     state = .thinking
     let thinkingDuration = thinkingDisplayDurationNanoseconds
 
     presentationTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: thinkingDuration)
-      guard !Task.isCancelled, let self else { return }
+      guard let self else { return }
 
-      state = .executing(Self.executingMessage(for: task))
-      await Task.yield()
-      guard !Task.isCancelled else { return }
+      for (index, task) in tasks.enumerated() {
+        if index > 0 {
+          activityKind = Self.activityKind(for: task)
+          state = .thinking
+        }
 
-      let executionStartedAt = DispatchTime.now().uptimeNanoseconds
-      let result = executor.execute(task)
-      let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
-      if executionElapsed < minimumExecutionDurationNanoseconds {
-        try? await Task.sleep(
-          nanoseconds: minimumExecutionDurationNanoseconds - executionElapsed
-        )
+        try? await Task.sleep(nanoseconds: thinkingDuration)
+        guard !Task.isCancelled else { return }
+
+        state = .executing(Self.executingMessage(for: task))
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+
+        let executionStartedAt = DispatchTime.now().uptimeNanoseconds
+        let result = executor.execute(task)
+        let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
+        if executionElapsed < minimumExecutionDurationNanoseconds {
+          try? await Task.sleep(
+            nanoseconds: minimumExecutionDurationNanoseconds - executionElapsed
+          )
+        }
+        guard !Task.isCancelled else { return }
+
+        state = Self.presentationState(for: result, task: task)
+
+        try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
+        guard !Task.isCancelled else { return }
       }
-      guard !Task.isCancelled else { return }
-
-      state = Self.presentationState(for: result, task: task)
-
-      try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
-      guard !Task.isCancelled else { return }
 
       state = .idle
       activityKind = nil

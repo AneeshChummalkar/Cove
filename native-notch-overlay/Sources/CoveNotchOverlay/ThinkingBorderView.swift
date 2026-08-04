@@ -28,7 +28,6 @@ final class ThinkingBorderView: NSView {
   private let highlightContainerLayer = CALayer()
   private let highlightLayer = CAGradientLayer()
   private let highlightMaskLayer = CAShapeLayer()
-  private var cornerRadius: CGFloat = 0
   private var tone: ThinkingBorderTone?
 
   override init(frame frameRect: NSRect) {
@@ -43,17 +42,16 @@ final class ThinkingBorderView: NSView {
 
   override func layout() {
     super.layout()
-    updateLayerGeometry()
+    updateFromCurrentPresentationBounds()
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     nil
   }
 
-  func setCornerRadius(_ radius: CGFloat) {
-    guard cornerRadius != radius else { return }
-    cornerRadius = radius
-    needsLayout = true
+  func updateFromCurrentPresentationBounds() {
+    let currentBounds = layer?.presentation()?.bounds ?? bounds
+    updateLayerGeometry(notchBounds: currentBounds)
   }
 
   func setTone(_ nextTone: ThinkingBorderTone?) {
@@ -79,7 +77,7 @@ final class ThinkingBorderView: NSView {
   private func configureLayers() {
     wantsLayer = true
     layer?.opacity = 0
-    layer?.masksToBounds = false
+    layer?.masksToBounds = true
 
     configureContainer(bloomContainerLayer, mask: bloomMaskLayer)
     configureGradient(bloomLayer)
@@ -122,58 +120,75 @@ final class ThinkingBorderView: NSView {
     highlightLayer.colors = colors
   }
 
-  private func updateLayerGeometry() {
-    bloomContainerLayer.frame = bounds
-    highlightContainerLayer.frame = bounds
+  private func updateLayerGeometry(notchBounds: CGRect) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
 
-    let gradientSize = max(bounds.width, bounds.height) * 1.45
+    let presentationBounds = bounds
+    let cornerRadius = min(notchBounds.width, notchBounds.height) / 2
+    layer?.cornerRadius = cornerRadius
+    layer?.cornerCurve = .continuous
+    bloomContainerLayer.frame = presentationBounds
+    highlightContainerLayer.frame = presentationBounds
+
+    let gradientSize = max(presentationBounds.width, presentationBounds.height) * 1.45
     let gradientBounds = CGRect(
       x: 0,
       y: 0,
       width: gradientSize,
       height: gradientSize
     )
-    let gradientPosition = CGPoint(x: bounds.midX, y: bounds.midY)
+    let gradientPosition = CGPoint(
+      x: presentationBounds.midX,
+      y: presentationBounds.midY
+    )
     bloomLayer.bounds = gradientBounds
     bloomLayer.position = gradientPosition
     highlightLayer.bounds = gradientBounds
     highlightLayer.position = gradientPosition
 
-    let borderRect = bounds.insetBy(dx: 1, dy: 1)
-    let path = CGPath(
-      roundedRect: borderRect,
-      cornerWidth: max(0, cornerRadius - 1),
-      cornerHeight: max(0, cornerRadius - 1),
+    let bloomWidth: CGFloat = 2.8
+    let highlightWidth: CGFloat = 1.05
+    let bloomPath = CGPath(
+      roundedRect: notchBounds.insetBy(dx: bloomWidth / 2, dy: bloomWidth / 2),
+      cornerWidth: max(0, cornerRadius - bloomWidth / 2),
+      cornerHeight: max(0, cornerRadius - bloomWidth / 2),
+      transform: nil
+    )
+    let highlightPath = CGPath(
+      roundedRect: notchBounds.insetBy(dx: highlightWidth / 2, dy: highlightWidth / 2),
+      cornerWidth: max(0, cornerRadius - highlightWidth / 2),
+      cornerHeight: max(0, cornerRadius - highlightWidth / 2),
       transform: nil
     )
 
-    bloomMaskLayer.frame = bounds
-    bloomMaskLayer.path = path
+    bloomMaskLayer.frame = presentationBounds
+    bloomMaskLayer.path = bloomPath
     bloomMaskLayer.fillColor = NSColor.clear.cgColor
     bloomMaskLayer.strokeColor = NSColor.white.cgColor
     bloomMaskLayer.lineJoin = .round
-    bloomMaskLayer.lineWidth = 2.2
+    bloomMaskLayer.lineWidth = bloomWidth
 
-    highlightMaskLayer.frame = bounds
-    highlightMaskLayer.path = path
+    highlightMaskLayer.frame = presentationBounds
+    highlightMaskLayer.path = highlightPath
     highlightMaskLayer.fillColor = NSColor.clear.cgColor
     highlightMaskLayer.strokeColor = NSColor.white.cgColor
     highlightMaskLayer.lineJoin = .round
-    highlightMaskLayer.lineWidth = 1.1
+    highlightMaskLayer.lineWidth = highlightWidth
   }
 
   private func startOrbitingIfNeeded() {
-    guard highlightLayer.animation(forKey: "thinkingBorderOrbit") == nil else { return }
-
-    let orbit = CABasicAnimation(keyPath: "transform.rotation.z")
-    orbit.fromValue = 0
-    orbit.toValue = CGFloat.pi * 2
-    orbit.duration = 2.8
-    orbit.repeatCount = .infinity
-    orbit.timingFunction = CAMediaTimingFunction(name: .linear)
-    orbit.isRemovedOnCompletion = false
-
-    bloomLayer.add(orbit, forKey: "thinkingBorderOrbit")
-    highlightLayer.add(orbit, forKey: "thinkingBorderOrbit")
+    for gradientLayer in [bloomLayer, highlightLayer]
+    where gradientLayer.animation(forKey: "thinkingBorderOrbit") == nil {
+      let orbit = CABasicAnimation(keyPath: "transform.rotation.z")
+      orbit.fromValue = 0
+      orbit.toValue = CGFloat.pi * 2
+      orbit.duration = 2.8
+      orbit.repeatCount = .infinity
+      orbit.timingFunction = CAMediaTimingFunction(name: .linear)
+      orbit.isRemovedOnCompletion = false
+      gradientLayer.add(orbit, forKey: "thinkingBorderOrbit")
+    }
   }
 }

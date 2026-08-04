@@ -10,7 +10,7 @@ final class TaskPresentationTests: XCTestCase {
   func testOnlyCompletionStatesHaveTaskIcons() {
     XCTAssertEqual(
       TaskPresentationState.thinking.content,
-      TaskPresentationContent(indicator: nil, message: "Thinking…")
+      TaskPresentationContent(indicator: nil, message: "Thinking...")
     )
     XCTAssertEqual(
       TaskPresentationState.executing("Opening Safari...").content,
@@ -68,6 +68,49 @@ final class TaskPresentationTests: XCTestCase {
     XCTAssertEqual(conversation.messages.map(\.text), ["hello"])
     XCTAssertTrue(conversation.isTyping)
     XCTAssertEqual(presentation.state, .idle)
+  }
+
+  @MainActor
+  func testMultipleCommandsExecuteSequentially() async {
+    var executedApplications: [String] = []
+    let conversation = ConversationViewModel()
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(
+        log: { _ in },
+        openResolver: { appName in
+          executedApplications.append(appName)
+          return .status("\(appName) Opened")
+        }
+      ),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
+      minimumExecutionDurationNanoseconds: 1_000_000,
+      resultDisplayDurationNanoseconds: 1_000_000
+    )
+    var didFinish = false
+    presentation.onPresentationFinished = {
+      didFinish = true
+    }
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation
+    )
+
+    let intent = coordinator.submit("Open Safari and then Finder and then Terminal")
+    XCTAssertEqual(
+      intent,
+      .tasks([
+        .openApp("Safari"),
+        .openApp("Finder"),
+        .openApp("Terminal")
+      ])
+    )
+
+    try? await Task.sleep(nanoseconds: 80_000_000)
+
+    XCTAssertEqual(executedApplications, ["Safari", "Finder", "Terminal"])
+    XCTAssertTrue(conversation.messages.isEmpty)
+    XCTAssertEqual(presentation.state, .idle)
+    XCTAssertTrue(didFinish)
   }
 
   @MainActor

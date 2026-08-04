@@ -21,6 +21,26 @@ final class IntentRouterTests: XCTestCase {
     XCTAssertEqual(router.route("open google chrome"), .task(.openApp("Google Chrome")))
   }
 
+  func testMultipleSupportedCommandsRouteAsAnOrderedTaskSequence() {
+    XCTAssertEqual(
+      router.route("Open Safari. Open Finder. Open Terminal."),
+      .tasks([
+        .openApp("Safari"),
+        .openApp("Finder"),
+        .openApp("Terminal")
+      ])
+    )
+
+    XCTAssertEqual(
+      router.route("Open Safari and then Finder and then Terminal"),
+      .tasks([
+        .openApp("Safari"),
+        .openApp("Finder"),
+        .openApp("Terminal")
+      ])
+    )
+  }
+
   func testOtherPromptsRouteToConversation() {
     XCTAssertEqual(router.route("Tell me a joke"), .conversation)
     XCTAssertEqual(router.route("open"), .conversation)

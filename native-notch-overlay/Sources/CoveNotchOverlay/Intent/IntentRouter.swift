@@ -2,6 +2,7 @@ import Foundation
 
 enum CoveIntent: Equatable {
   case task(TaskType)
+  case tasks([TaskType])
   case conversation
 }
 
@@ -14,6 +15,50 @@ enum TaskType: Equatable {
 
 struct IntentRouter {
   func route(_ input: String) -> CoveIntent {
+    let commandInputs = input
+      .replacingOccurrences(
+        of: #"\s+and\s+then\s+"#,
+        with: "\n",
+        options: [.regularExpression, .caseInsensitive]
+      )
+      .components(separatedBy: CharacterSet(charactersIn: ".;\n"))
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+
+    if commandInputs.count > 1 {
+      let sharedCommand = commandPrefix(in: commandInputs[0])
+      let intents = commandInputs.enumerated().map { index, commandInput in
+        let normalizedCommand: String
+        if index > 0, let sharedCommand, commandPrefix(in: commandInput) == nil {
+          normalizedCommand = "\(sharedCommand) \(commandInput)"
+        } else {
+          normalizedCommand = commandInput
+        }
+        return routeSingleCommand(normalizedCommand)
+      }
+      let tasks = intents.compactMap { intent -> TaskType? in
+        guard case .task(let task) = intent else { return nil }
+        return task
+      }
+      if tasks.count == commandInputs.count {
+        return .tasks(tasks)
+      }
+    }
+
+    return routeSingleCommand(input)
+  }
+
+  private func commandPrefix(in input: String) -> String? {
+    let normalizedInput = input
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+
+    return ["open", "launch", "play", "search"].first {
+      normalizedInput.hasPrefix("\($0) ")
+    }
+  }
+
+  private func routeSingleCommand(_ input: String) -> CoveIntent {
     let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedInput = trimmedInput.lowercased()
 
@@ -61,6 +106,9 @@ private extension CoveIntent {
     switch self {
     case .task(let taskType):
       return "task(\(taskType.logDescription))"
+    case .tasks(let taskTypes):
+      let tasks = taskTypes.map(\.logDescription).joined(separator: ", ")
+      return "tasks([\(tasks)])"
     case .conversation:
       return "conversation"
     }

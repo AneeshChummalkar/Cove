@@ -10,7 +10,7 @@ enum TaskPresentationState: Equatable {
     case .idle:
       return nil
     case .thinking:
-      return "Thinking…"
+      return "Thinking..."
     case .executing(let message), .success(let message), .failure(let message):
       return message
     }
@@ -21,7 +21,7 @@ enum TaskPresentationState: Equatable {
     case .idle:
       return nil
     case .thinking:
-      return TaskPresentationContent(indicator: nil, message: "Thinking…")
+      return TaskPresentationContent(indicator: nil, message: "Thinking...")
     case .executing(let message):
       return TaskPresentationContent(indicator: nil, message: message)
     case .success(let message):
