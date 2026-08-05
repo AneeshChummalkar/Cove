@@ -1,7 +1,7 @@
 enum CoveMode: Equatable {
   case idle
   case hoverPrompt
-  case chat
+  case response
   case listening
   case thinking
   case speaking

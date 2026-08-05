@@ -1,0 +1,103 @@
+import Foundation
+
+final class ClaudeClient {
+  private let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
+  private let httpClient: JSONHTTPClient
+  private let settingsStore: any AIProviderSettings
+
+  init(
+    session: URLSession = .shared,
+    settingsStore: any AIProviderSettings = SettingsStore.shared
+  ) {
+    httpClient = JSONHTTPClient(session: session)
+    self.settingsStore = settingsStore
+  }
+
+  func request(input: String) async throws -> String {
+    guard let apiKey = nonEmpty(settingsStore.claudeAPIKey) else {
+      throw AIServiceError.provider(provider: .claude, kind: .missingCredential)
+    }
+
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 45
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+    request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+
+    do {
+      let response: ResponseBody = try await httpClient.send(
+        request,
+        body: RequestBody(
+          model: settingsStore.claudeModel.rawValue,
+          maxTokens: 512,
+          system: AIRequestStyle.notchInstructions,
+          messages: [.init(role: "user", content: input)]
+        )
+      )
+      let output = response.content
+        .filter { $0.type == "text" }
+        .compactMap(\.text)
+        .joined()
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !output.isEmpty else {
+        throw AIServiceError.provider(provider: .claude, kind: .emptyResponse)
+      }
+      return output
+    } catch let error as AIServiceError {
+      throw error
+    } catch let error as JSONHTTPClientError {
+      throw AIServiceError.from(
+        error,
+        provider: .claude,
+        apiMessage: Self.apiMessage(from: error)
+      )
+    }
+  }
+
+  private func nonEmpty(_ value: String?) -> String? {
+    let value = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return value?.isEmpty == false ? value : nil
+  }
+
+  private static func apiMessage(from error: JSONHTTPClientError) -> String? {
+    guard case .http(_, let data) = error else { return nil }
+    return try? JSONDecoder().decode(ErrorEnvelope.self, from: data).error.message
+  }
+
+  private struct RequestBody: Encodable {
+    let model: String
+    let maxTokens: Int
+    let system: String
+    let messages: [Message]
+
+    enum CodingKeys: String, CodingKey {
+      case model
+      case maxTokens = "max_tokens"
+      case system
+      case messages
+    }
+  }
+
+  private struct Message: Encodable {
+    let role: String
+    let content: String
+  }
+
+  private struct ResponseBody: Decodable {
+    let content: [Content]
+  }
+
+  private struct Content: Decodable {
+    let type: String
+    let text: String?
+  }
+
+  private struct ErrorEnvelope: Decodable {
+    let error: APIError
+  }
+
+  private struct APIError: Decodable {
+    let message: String
+  }
+}

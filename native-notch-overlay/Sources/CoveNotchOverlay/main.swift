@@ -117,6 +117,7 @@ final class CapsuleView: NSView {
   var onSettingsPressed: ((NSButton) -> Void)?
   var onTaskPresentationStarted: (() -> Void)?
   var onTaskPresentationFinished: (() -> Void)?
+  var onConversationPresentationFinished: (() -> Void)?
   var onTextEditingChanged: ((Bool) -> Void)?
   var onProcessingChanged: ((Bool) -> Void)?
   var onProcessingToneChanged: ((ThinkingBorderTone?) -> Void)?
@@ -130,9 +131,9 @@ final class CapsuleView: NSView {
     conversationViewModel: conversationViewModel,
     taskPresentationViewModel: taskPresentationViewModel
   )
-  private lazy var chatHostingView = NSHostingView(
+  private lazy var responseHostingView = NSHostingView(
     rootView: AnyView(
-      ChatView(viewModel: conversationViewModel, showsComposer: false)
+      ConversationPresentationView(viewModel: conversationViewModel)
     )
   )
   private var taskHostingView: NSHostingView<AnyView>?
@@ -143,10 +144,10 @@ final class CapsuleView: NSView {
   private var modeCancellable: AnyCancellable?
   private var taskPresentationCancellable: AnyCancellable?
   private var taskActivityCancellable: AnyCancellable?
-  private var conversationTypingCancellable: AnyCancellable?
+  private var conversationStateCancellable: AnyCancellable?
   private var taskPresentationState: TaskPresentationState = .idle
   private var taskActivityKind: TaskActivityKind?
-  private var isConversationThinking = false
+  private var conversationPresentationState: ConversationPresentationState = .idle
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -161,6 +162,9 @@ final class CapsuleView: NSView {
   private func buildView() {
     taskPresentationViewModel.onPresentationFinished = { [weak self] in
       self?.onTaskPresentationFinished?()
+    }
+    conversationViewModel.onPresentationFinished = { [weak self] in
+      self?.onConversationPresentationFinished?()
     }
 
     wantsLayer = true
@@ -204,8 +208,8 @@ final class CapsuleView: NSView {
         }
       )
     )
-    chatHostingView.translatesAutoresizingMaskIntoConstraints = false
-    chatHostingView.isHidden = true
+    responseHostingView.translatesAutoresizingMaskIntoConstraints = false
+    responseHostingView.isHidden = true
     compactTitle.translatesAutoresizingMaskIntoConstraints = false
     compactTitle.alignment = .center
     compactTitle.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -309,10 +313,10 @@ final class CapsuleView: NSView {
         self?.updateThinkingBorder()
       }
 
-    conversationTypingCancellable = conversationViewModel.$isTyping
+    conversationStateCancellable = conversationViewModel.$state
       .removeDuplicates()
-      .sink { [weak self] isThinking in
-        self?.isConversationThinking = isThinking
+      .sink { [weak self] state in
+        self?.conversationPresentationState = state
         self?.updateThinkingBorder()
       }
   }
@@ -327,12 +331,19 @@ final class CapsuleView: NSView {
     case .failure:
       tone = .red
     case .idle, .success:
-      tone = isConversationThinking ? .blue : nil
+      switch conversationPresentationState {
+      case .thinking:
+        tone = .blue
+      case .failure:
+        tone = .red
+      case .idle, .response:
+        tone = nil
+      }
     }
 
     onProcessingToneChanged?(tone)
     onProcessingChanged?(
-      taskPresentationState != .idle || isConversationThinking
+      taskPresentationState != .idle || conversationPresentationState != .idle
     )
   }
 
@@ -340,7 +351,7 @@ final class CapsuleView: NSView {
     let isPresentingTask = taskState != .idle
     if isPresentingTask {
       setHoverPromptVisible(false)
-      setChatVisible(false)
+      setResponseVisible(false)
       setTaskVisible(true)
       setCapsuleLabelsHidden(true)
       return
@@ -349,17 +360,17 @@ final class CapsuleView: NSView {
     setTaskVisible(false)
     switch mode {
     case .hoverPrompt:
-      setChatVisible(false)
+      setResponseVisible(false)
       setHoverPromptVisible(true)
-    case .chat:
+    case .response:
       setHoverPromptVisible(false)
-      setChatVisible(true)
+      setResponseVisible(true)
     default:
       setHoverPromptVisible(false)
-      setChatVisible(false)
+      setResponseVisible(false)
     }
 
-    setCapsuleLabelsHidden(mode == .hoverPrompt || mode == .chat)
+    setCapsuleLabelsHidden(mode == .hoverPrompt || mode == .response)
   }
 
   private func submit(_ text: String) {
@@ -368,7 +379,7 @@ final class CapsuleView: NSView {
       CoveViewModel.shared.returnToIdle()
       onTaskPresentationStarted?()
     case .conversation:
-      CoveViewModel.shared.openChat()
+      CoveViewModel.shared.showResponse()
     }
   }
 
@@ -397,21 +408,21 @@ final class CapsuleView: NSView {
     statusPill.isHidden = isHidden
   }
 
-  private func setChatVisible(_ isVisible: Bool) {
+  private func setResponseVisible(_ isVisible: Bool) {
     if isVisible {
-      guard chatHostingView.superview == nil else { return }
+      guard responseHostingView.superview == nil else { return }
 
-      chatHostingView.isHidden = false
-      addSubview(chatHostingView, positioned: .below, relativeTo: settingsButton)
+      responseHostingView.isHidden = false
+      addSubview(responseHostingView, positioned: .below, relativeTo: settingsButton)
       NSLayoutConstraint.activate([
-        chatHostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
-        chatHostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
-        chatHostingView.topAnchor.constraint(equalTo: topAnchor),
-        chatHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        responseHostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+        responseHostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        responseHostingView.topAnchor.constraint(equalTo: topAnchor),
+        responseHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
       ])
     } else {
-      chatHostingView.removeFromSuperview()
-      chatHostingView.isHidden = true
+      responseHostingView.removeFromSuperview()
+      responseHostingView.isHidden = true
     }
   }
 
@@ -522,7 +533,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var screenObserver: NSObjectProtocol?
   private var settingsWindowController: SettingsWindowController?
   private var isSettingsPresented = false
-  private var chatWindowController: ChatWindowController?
   private var promptInteractionCancellable: AnyCancellable?
   private var applicationActiveBeforePrompt: NSRunningApplication?
   private var overlayState: OverlayState = .compact
@@ -551,12 +561,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     mainMenu.addItem(appMenuItem)
 
     let appMenu = NSMenu(title: "Cove")
-    appMenu.addItem(
-      withTitle: "Chat (Preview)",
-      action: #selector(showChatPreview),
-      keyEquivalent: ""
-    )
-    appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: "Quit Cove",
       action: #selector(NSApplication.terminate(_:)),
@@ -605,17 +609,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     editMenuItem.submenu = editMenu
 
     NSApp.mainMenu = mainMenu
-  }
-
-  @objc private func showChatPreview() {
-    let controller: ChatWindowController
-    if let existingController = chatWindowController {
-      controller = existingController
-    } else {
-      controller = ChatWindowController()
-      chatWindowController = controller
-    }
-    controller.present()
   }
 
   func applicationWillTerminate(_ notification: Notification) {
@@ -667,6 +660,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self?.setOverlayState(.expanded)
     }
     capsuleView.onTaskPresentationFinished = { [weak self] in
+      guard let self else { return }
+      suppressesHoverUntilExit = true
+      isHovering = false
+      setOverlayState(.compact)
+      Task { @MainActor in
+        CoveViewModel.shared.returnToIdle()
+      }
+    }
+    capsuleView.onConversationPresentationFinished = { [weak self] in
       guard let self else { return }
       suppressesHoverUntilExit = true
       isHovering = false
@@ -747,7 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     Task { @MainActor [weak self] in
       self?.promptInteractionCancellable = CoveViewModel.shared.$currentMode
-        .map { $0 == .hoverPrompt || $0 == .chat }
+        .map { $0 == .hoverPrompt || $0 == .response }
         .removeDuplicates()
         .sink { [weak self] isPromptActive in
           self?.setPromptInteractionEnabled(isPromptActive)

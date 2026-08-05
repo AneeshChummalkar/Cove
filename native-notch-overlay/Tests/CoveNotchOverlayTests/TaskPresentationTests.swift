@@ -48,13 +48,17 @@ final class TaskPresentationTests: XCTestCase {
       "open finder"
     ] {
       coordinator.submit(prompt)
-      XCTAssertTrue(conversation.messages.isEmpty)
+      XCTAssertEqual(conversation.state, .idle)
     }
   }
 
   @MainActor
-  func testConversationUsesChatAndBypassesTaskPresentation() {
-    let conversation = ConversationViewModel()
+  func testConversationUsesNotchPresentationAndBypassesTasks() async {
+    let conversation = ConversationViewModel(
+      request: { _ in "Hello from Cove." },
+      minimumThinkingDurationNanoseconds: 1_000_000,
+      responseDisplayDuration: { _ in 100_000_000 }
+    )
     let presentation = TaskPresentationViewModel(
       executor: TaskExecutor(log: { _ in }, openResolver: { .status("\($0) Opened") })
     )
@@ -65,8 +69,12 @@ final class TaskPresentationTests: XCTestCase {
 
     coordinator.submit("hello")
 
-    XCTAssertEqual(conversation.messages.map(\.text), ["hello"])
-    XCTAssertTrue(conversation.isTyping)
+    XCTAssertEqual(conversation.state, .thinking)
+    XCTAssertEqual(presentation.state, .idle)
+
+    try? await Task.sleep(nanoseconds: 10_000_000)
+
+    XCTAssertEqual(conversation.state, .response("Hello from Cove."))
     XCTAssertEqual(presentation.state, .idle)
   }
 
@@ -108,7 +116,7 @@ final class TaskPresentationTests: XCTestCase {
     try? await Task.sleep(nanoseconds: 80_000_000)
 
     XCTAssertEqual(executedApplications, ["Safari", "Finder", "Terminal"])
-    XCTAssertTrue(conversation.messages.isEmpty)
+    XCTAssertEqual(conversation.state, .idle)
     XCTAssertEqual(presentation.state, .idle)
     XCTAssertTrue(didFinish)
   }
@@ -133,7 +141,7 @@ final class TaskPresentationTests: XCTestCase {
   }
 
   @MainActor
-  func testSafariPresentsExecutingThenSuccessAndCollapses() async {
+  func testSafariPresentsExecutingThenCollapsesWithoutAResultHold() async {
     var didExecute = false
     let presentation = TaskPresentationViewModel(
       executor: TaskExecutor(
@@ -145,7 +153,7 @@ final class TaskPresentationTests: XCTestCase {
       ),
       thinkingDisplayDurationNanoseconds: 1_000_000,
       minimumExecutionDurationNanoseconds: 40_000_000,
-      resultDisplayDurationNanoseconds: 60_000_000
+      resultDisplayDurationNanoseconds: 500_000_000
     )
     var didFinish = false
     presentation.onPresentationFinished = {
@@ -159,31 +167,32 @@ final class TaskPresentationTests: XCTestCase {
     XCTAssertTrue(didExecute)
     XCTAssertEqual(presentation.state, .executing("Opening Safari..."))
 
-    try? await Task.sleep(nanoseconds: 40_000_000)
-    XCTAssertEqual(presentation.state, .success("Safari Opened"))
-
-    try? await Task.sleep(nanoseconds: 70_000_000)
+    try? await Task.sleep(nanoseconds: 50_000_000)
     XCTAssertEqual(presentation.state, .idle)
     XCTAssertTrue(didFinish)
   }
 
   @MainActor
-  func testSafariFailurePresentation() async {
+  func testInvalidCommandShowsFailureBeforeCollapsing() async {
     let presentation = TaskPresentationViewModel(
       executor: TaskExecutor(
         log: { _ in },
-        openResolver: { _ in .error("Unable to open Safari.") }
+        openResolver: { _ in .error("Unable to open Missing App.") }
       ),
       thinkingDisplayDurationNanoseconds: 1_000_000,
-      minimumExecutionDurationNanoseconds: 1_000_000
+      minimumExecutionDurationNanoseconds: 1_000_000,
+      resultDisplayDurationNanoseconds: 100_000_000
     )
 
-    presentation.present(.openApp("Safari"))
+    presentation.present(.openApp("Missing App"))
     try? await Task.sleep(nanoseconds: 10_000_000)
 
     XCTAssertEqual(
       presentation.state,
-      .failure("Unable to open Safari.")
+      .failure("Unable to open Missing App.")
     )
+
+    try? await Task.sleep(nanoseconds: 120_000_000)
+    XCTAssertEqual(presentation.state, .idle)
   }
 }

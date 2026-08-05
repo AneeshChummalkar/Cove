@@ -19,8 +19,8 @@ final class CoveViewModel: ObservableObject {
     transition(to: .hoverPrompt)
   }
 
-  func openChat() {
-    transition(to: .chat)
+  func showResponse() {
+    transition(to: .response)
   }
 
   func startListening() {

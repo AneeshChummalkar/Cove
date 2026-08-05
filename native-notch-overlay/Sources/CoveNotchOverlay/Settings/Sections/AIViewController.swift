@@ -4,7 +4,6 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
   private let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
   private let apiKeyField = NSSecureTextField()
   private let testConnectionButton = PillButton(title: "Test Connection", style: .tinted)
-  private let openAIClient = OpenAIClient()
   private var isTestingConnection = false
 
   override var sectionTitle: String { "AI" }
@@ -142,38 +141,36 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     let provider = SettingsStore.shared.aiProvider
     saveAPIKey(for: provider)
 
-    guard provider == .openAI else {
-      showAlert(
-        message: "Connection testing for this provider is not implemented yet.",
-        information: "",
-        style: .informational
-      )
-      return
-    }
-
     isTestingConnection = true
     testConnectionButton.title = "Testing..."
     updateTestConnectionButton()
-    let selectedModel = SettingsStore.shared.openAIModel.displayName
+    let selectedModel = selectedModelDisplayName(for: provider)
+    let service = AIServiceFactory.makeSelectedService()
 
-    openAIClient.send(input: "Hello") { [weak self] result in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.isTestingConnection = false
-        self.testConnectionButton.title = "Test Connection"
-        self.updateTestConnectionButton()
-
-        switch result {
-        case .success(let response):
+    Task { [weak self] in
+      do {
+        _ = try await service.request(input: "Reply with OK.")
+        await MainActor.run {
+          guard let self else { return }
+          self.isTestingConnection = false
+          self.testConnectionButton.title = "Test Connection"
+          self.updateTestConnectionButton()
           self.showAlert(
             message: "Connected successfully.",
-            information: "Model: \(selectedModel)\nResponse ID: \(response.id)",
+            information: "Provider: \(provider.displayName)\nModel: \(selectedModel)",
             style: .informational
           )
-        case .failure(let error):
+        }
+      } catch {
+        await MainActor.run {
+          guard let self else { return }
+          self.isTestingConnection = false
+          self.testConnectionButton.title = "Test Connection"
+          self.updateTestConnectionButton()
           self.showAlert(
             message: "Connection failed.",
-            information: error.localizedDescription,
+            information: (error as? AIServiceError)?.connectionDescription
+              ?? error.localizedDescription,
             style: .warning
           )
         }
@@ -185,7 +182,8 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     let hasAPIKey = !apiKeyField.stringValue
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .isEmpty
-    testConnectionButton.isEnabled = hasAPIKey && !isTestingConnection
+    let isLocal = SettingsStore.shared.aiProvider == .local
+    testConnectionButton.isEnabled = (isLocal || hasAPIKey) && !isTestingConnection
   }
 
   private func models(for provider: AIProvider) -> [(rawValue: String, displayName: String)] {
@@ -208,6 +206,12 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     case .gemini: return SettingsStore.shared.geminiModel.rawValue
     case .local: return SettingsStore.shared.ollamaModel.rawValue
     }
+  }
+
+  private func selectedModelDisplayName(for provider: AIProvider) -> String {
+    let selectedRawValue = selectedModelRawValue(for: provider)
+    return models(for: provider).first { $0.rawValue == selectedRawValue }?.displayName
+      ?? selectedRawValue
   }
 
   private func apiKey(for provider: AIProvider) -> String? {

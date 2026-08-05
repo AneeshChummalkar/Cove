@@ -66,94 +66,142 @@ enum OpenAIClientError: LocalizedError {
       return "The OpenAI response could not be decoded: \(error.localizedDescription)"
     }
   }
+
+  var aiServiceError: AIServiceError {
+    switch self {
+    case .missingAPIKey:
+      return .provider(provider: .openAI, kind: .missingCredential)
+    case .transport:
+      return .provider(provider: .openAI, kind: .unavailable)
+    case .api(let statusCode, let error):
+      if statusCode == 401 || statusCode == 403 {
+        return .provider(provider: .openAI, kind: .authentication)
+      }
+      if statusCode == 408 || statusCode == 429 || statusCode >= 500 {
+        return .provider(provider: .openAI, kind: .unavailable)
+      }
+      return .provider(
+        provider: .openAI,
+        kind: .requestFailed,
+        message: error.message
+      )
+    case .response(let error):
+      return .provider(
+        provider: .openAI,
+        kind: .requestFailed,
+        message: error.message
+      )
+    case .invalidResponse, .requestEncoding, .responseDecoding:
+      return .provider(provider: .openAI, kind: .invalidResponse)
+    }
+  }
 }
 
 final class OpenAIClient {
   typealias Completion = (Result<OpenAIResponse, OpenAIClientError>) -> Void
 
   private let endpoint = URL(string: "https://api.openai.com/v1/responses")!
-  private let session: URLSession
-  private let settingsStore: SettingsStore
-  private let encoder = JSONEncoder()
-  private let decoder = JSONDecoder()
+  private let httpClient: JSONHTTPClient
+  private let settingsStore: any AIProviderSettings
 
   init(
     session: URLSession = .shared,
-    settingsStore: SettingsStore = .shared
+    settingsStore: any AIProviderSettings = SettingsStore.shared
   ) {
-    self.session = session
+    httpClient = JSONHTTPClient(session: session)
     self.settingsStore = settingsStore
   }
 
-  func send(input: String, completion: @escaping Completion) {
-    guard let savedKey = settingsStore.openAIAPIKey else {
-      completion(.failure(.missingAPIKey))
-      return
-    }
-
-    let apiKey = savedKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !apiKey.isEmpty else {
-      completion(.failure(.missingAPIKey))
-      return
+  func send(input: String) async throws -> OpenAIResponse {
+    guard let apiKey = Self.nonEmpty(settingsStore.openAIAPIKey) else {
+      throw OpenAIClientError.missingAPIKey
     }
 
     var request = URLRequest(url: endpoint)
     request.httpMethod = "POST"
+    request.timeoutInterval = 45
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
     do {
-      request.httpBody = try encoder.encode(
-        RequestBody(model: settingsStore.openAIModel.rawValue, input: input)
+      let envelope: ResponseEnvelope = try await httpClient.send(
+        request,
+        body: RequestBody(
+          model: settingsStore.openAIModel.rawValue,
+          instructions: AIRequestStyle.notchInstructions,
+          input: input,
+          reasoning: .init(effort: "minimal"),
+          maxOutputTokens: 512
+        )
       )
-    } catch {
-      completion(.failure(.requestEncoding(error)))
-      return
+      if let responseError = envelope.error {
+        throw OpenAIClientError.response(responseError)
+      }
+      return envelope.response
+    } catch let error as OpenAIClientError {
+      throw error
+    } catch let error as JSONHTTPClientError {
+      throw Self.map(error)
     }
+  }
 
-    session.dataTask(with: request) { [decoder] data, response, error in
-      if let error {
-        completion(.failure(.transport(error)))
-        return
-      }
-
-      guard let httpResponse = response as? HTTPURLResponse,
-            let data else {
-        completion(.failure(.invalidResponse))
-        return
-      }
-
-      guard (200...299).contains(httpResponse.statusCode) else {
-        if let envelope = try? decoder.decode(ErrorEnvelope.self, from: data) {
-          completion(.failure(.api(statusCode: httpResponse.statusCode, error: envelope.error)))
-        } else {
-          let fallback = OpenAIAPIError(
-            message: HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode),
-            type: nil,
-            code: nil,
-            param: nil
-          )
-          completion(.failure(.api(statusCode: httpResponse.statusCode, error: fallback)))
-        }
-        return
-      }
-
+  func send(input: String, completion: @escaping Completion) {
+    Task {
       do {
-        let envelope = try decoder.decode(ResponseEnvelope.self, from: data)
-        if let responseError = envelope.error {
-          completion(.failure(.response(responseError)))
-        } else {
-          completion(.success(envelope.response))
-        }
+        completion(.success(try await send(input: input)))
+      } catch let error as OpenAIClientError {
+        completion(.failure(error))
       } catch {
-        completion(.failure(.responseDecoding(error)))
+        completion(.failure(.transport(error)))
       }
-    }.resume()
+    }
+  }
+
+  private static func map(_ error: JSONHTTPClientError) -> OpenAIClientError {
+    switch error {
+    case .requestEncoding(let error):
+      return .requestEncoding(error)
+    case .transport(let error):
+      return .transport(error)
+    case .invalidResponse:
+      return .invalidResponse
+    case .http(let statusCode, let data):
+      let apiError = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data).error)
+        ?? OpenAIAPIError(
+          message: HTTPURLResponse.localizedString(forStatusCode: statusCode),
+          type: nil,
+          code: nil,
+          param: nil
+        )
+      return .api(statusCode: statusCode, error: apiError)
+    case .responseDecoding(let error):
+      return .responseDecoding(error)
+    }
+  }
+
+  private static func nonEmpty(_ value: String?) -> String? {
+    let value = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return value?.isEmpty == false ? value : nil
   }
 
   private struct RequestBody: Encodable {
     let model: String
+    let instructions: String
     let input: String
+    let reasoning: Reasoning
+    let maxOutputTokens: Int
+
+    enum CodingKeys: String, CodingKey {
+      case model
+      case instructions
+      case input
+      case reasoning
+      case maxOutputTokens = "max_output_tokens"
+    }
+  }
+
+  private struct Reasoning: Encodable {
+    let effort: String
   }
 
   private struct ErrorEnvelope: Decodable {

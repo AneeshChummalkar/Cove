@@ -7,7 +7,7 @@ enum AppearanceMode: String {
   case dark
 }
 
-enum AIProvider: String {
+enum AIProvider: String, CaseIterable {
   case openAI
   case claude
   case gemini
@@ -21,6 +21,8 @@ enum AIProvider: String {
     case .local: return "Ollama"
     }
   }
+
+  static let cloudProviders: [AIProvider] = [.openAI, .claude, .gemini]
 }
 
 enum OpenAIModel: String, CaseIterable {
@@ -38,15 +40,15 @@ enum OpenAIModel: String, CaseIterable {
 }
 
 enum ClaudeModel: String, CaseIterable {
-  case opus = "claude-opus-4-1"
-  case sonnet = "claude-sonnet-4-0"
-  case haiku = "claude-3-5-haiku-latest"
+  case opus = "claude-opus-5"
+  case sonnet = "claude-sonnet-5"
+  case haiku = "claude-haiku-4-5"
 
   var displayName: String {
     switch self {
-    case .opus: return "Claude Opus 4.1"
-    case .sonnet: return "Claude Sonnet 4"
-    case .haiku: return "Claude Haiku 3.5"
+    case .opus: return "Claude Opus 5"
+    case .sonnet: return "Claude Sonnet 5"
+    case .haiku: return "Claude Haiku 4.5"
     }
   }
 }
@@ -88,6 +90,7 @@ final class SettingsStore {
   private let defaults = UserDefaults.standard
   private let appearanceModeKey = "cove.settings.appearanceMode"
   private let aiProviderKey = "cove.settings.aiProvider"
+  private let aiFallbackEnabledKey = "cove.settings.aiFallbackEnabled"
   private let openAIModelKey = "cove.settings.openAIModel"
   private let claudeModelKey = "cove.settings.claudeModel"
   private let geminiModelKey = "cove.settings.geminiModel"
@@ -111,6 +114,15 @@ final class SettingsStore {
     }
     set {
       defaults.set(newValue.rawValue, forKey: aiProviderKey)
+    }
+  }
+
+  var aiFallbackEnabled: Bool {
+    get {
+      defaults.object(forKey: aiFallbackEnabledKey) as? Bool ?? true
+    }
+    set {
+      defaults.set(newValue, forKey: aiFallbackEnabledKey)
     }
   }
 
@@ -170,6 +182,19 @@ final class SettingsStore {
     set { setAPIKey(newValue, service: "com.cove.ollama") }
   }
 
+  func isAIProviderConfigured(_ provider: AIProvider) -> Bool {
+    switch provider {
+    case .openAI:
+      return hasValue(openAIAPIKey)
+    case .claude:
+      return hasValue(claudeAPIKey)
+    case .gemini:
+      return hasValue(geminiAPIKey)
+    case .local:
+      return true
+    }
+  }
+
   func applyPersistedAppearance() {
     applyAppearance(appearanceMode)
   }
@@ -221,5 +246,11 @@ final class SettingsStore {
       attributes.forEach { item[$0.key] = $0.value }
       SecItemAdd(item as CFDictionary, nil)
     }
+  }
+
+  private func hasValue(_ value: String?) -> Bool {
+    !(value ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .isEmpty
   }
 }

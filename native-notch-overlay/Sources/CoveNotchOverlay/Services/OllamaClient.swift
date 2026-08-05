@@ -1,0 +1,92 @@
+import Foundation
+
+final class OllamaClient {
+  private let endpoint = URL(string: "http://127.0.0.1:11434/api/chat")!
+  private let httpClient: JSONHTTPClient
+  private let settingsStore: any AIProviderSettings
+
+  init(
+    session: URLSession = .shared,
+    settingsStore: any AIProviderSettings = SettingsStore.shared
+  ) {
+    httpClient = JSONHTTPClient(session: session)
+    self.settingsStore = settingsStore
+  }
+
+  func request(input: String) async throws -> String {
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 5
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let apiKey = nonEmpty(settingsStore.ollamaAPIKey) {
+      request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    }
+
+    do {
+      let response: ResponseBody = try await httpClient.send(
+        request,
+        body: RequestBody(
+          model: settingsStore.ollamaModel.rawValue,
+          messages: [
+            .init(role: "system", content: AIRequestStyle.notchInstructions),
+            .init(role: "user", content: input)
+          ],
+          stream: false,
+          options: .init(numPredict: 512)
+        )
+      )
+      let output = response.message.content
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !output.isEmpty else {
+        throw AIServiceError.provider(provider: .local, kind: .emptyResponse)
+      }
+      return output
+    } catch let error as AIServiceError {
+      throw error
+    } catch let error as JSONHTTPClientError {
+      throw AIServiceError.from(
+        error,
+        provider: .local,
+        apiMessage: Self.apiMessage(from: error)
+      )
+    }
+  }
+
+  private func nonEmpty(_ value: String?) -> String? {
+    let value = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return value?.isEmpty == false ? value : nil
+  }
+
+  private static func apiMessage(from error: JSONHTTPClientError) -> String? {
+    guard case .http(_, let data) = error else { return nil }
+    return try? JSONDecoder().decode(ErrorEnvelope.self, from: data).error
+  }
+
+  private struct RequestBody: Encodable {
+    let model: String
+    let messages: [Message]
+    let stream: Bool
+    let options: Options
+  }
+
+  private struct Message: Codable {
+    let role: String
+    let content: String
+  }
+
+  private struct Options: Encodable {
+    let numPredict: Int
+
+    enum CodingKeys: String, CodingKey {
+      case numPredict = "num_predict"
+    }
+  }
+
+  private struct ResponseBody: Decodable {
+    let message: Message
+  }
+
+  private struct ErrorEnvelope: Decodable {
+    let error: String
+  }
+}

@@ -67,10 +67,13 @@ final class TaskPresentationViewModel: ObservableObject {
         }
         guard !Task.isCancelled else { return }
 
-        state = Self.presentationState(for: result, task: task)
+        let resultState = Self.presentationState(for: result, task: task)
+        state = resultState
 
-        try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
-        guard !Task.isCancelled else { return }
+        if case .failure = resultState {
+          try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
+          guard !Task.isCancelled else { return }
+        }
       }
 
       state = .idle
