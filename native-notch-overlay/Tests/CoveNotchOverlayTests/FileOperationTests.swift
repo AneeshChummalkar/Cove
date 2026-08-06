@@ -10,6 +10,14 @@ final class FileOperationTests: XCTestCase {
     )
     XCTAssertEqual(FileOperation.parse("create file notes.txt"), .createFile("notes.txt"))
     XCTAssertEqual(
+      FileOperation.parse("Create a folder named Projects"),
+      .createFolder("Projects")
+    )
+    XCTAssertEqual(
+      FileOperation.parse("Create a file named notes.txt"),
+      .createFile("notes.txt")
+    )
+    XCTAssertEqual(
       FileOperation.parse("rename resume.pdf to Resume2026.pdf"),
       .rename(source: "resume.pdf", destination: "Resume2026.pdf")
     )

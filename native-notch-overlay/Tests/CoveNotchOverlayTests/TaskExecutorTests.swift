@@ -97,6 +97,24 @@ final class TaskExecutorTests: XCTestCase {
     XCTAssertNil(TaskResult.nativeCard(NativeCard(title: "Weather")).displayText)
   }
 
+  func testSystemControlsUseInjectedNativeResolver() {
+    var commands: [SystemControlCommand] = []
+    var logs: [String] = []
+    let executor = TaskExecutor(
+      log: { logs.append($0) },
+      systemControlResolver: { command in
+        commands.append(command)
+        return .status("Wi-Fi disabled.")
+      }
+    )
+
+    let result = executor.execute(.systemControl(.wifi(false)))
+
+    XCTAssertEqual(result, .status("Wi-Fi disabled."))
+    XCTAssertEqual(commands, [.wifi(false)])
+    XCTAssertEqual(logs, ["Executing SystemControl(wifi(false))"])
+  }
+
   func testRealApplicationLaunchWhenEnabled() throws {
     try XCTSkipUnless(
       ProcessInfo.processInfo.environment["COVE_RUN_APPLICATION_INTEGRATION_TEST"] == "1"

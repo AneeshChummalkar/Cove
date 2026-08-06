@@ -76,27 +76,53 @@ enum NotchResponseFormatter {
 @MainActor
 final class ConversationViewModel: ObservableObject {
   typealias Request = (String) async throws -> String
+  typealias StreamingRequest = (
+    String,
+    @escaping AIResponseUpdate
+  ) async throws -> String
+
+  private struct Turn {
+    let user: String
+    let assistant: String
+  }
 
   @Published private(set) var state: ConversationPresentationState = .idle
 
   var onPresentationFinished: (() -> Void)?
 
   private let request: Request
+  private let streamingRequest: StreamingRequest?
   private let minimumThinkingDurationNanoseconds: UInt64
   private let responseDisplayDuration: (String) -> UInt64
   private let failureDisplayDurationNanoseconds: UInt64
   private var presentationTask: Task<Void, Never>?
+  private var turns: [Turn] = []
+
+  private static let maximumContextTurns = 6
 
   init(
-    request: @escaping Request = { input in
-      try await AIServiceFactory.makeService().request(input: input)
-    },
+    request: Request? = nil,
+    streamingRequest: StreamingRequest? = nil,
     minimumThinkingDurationNanoseconds: UInt64 = 650_000_000,
     responseDisplayDuration: @escaping (String) -> UInt64 =
       ConversationViewModel.readableDisplayDuration,
     failureDisplayDurationNanoseconds: UInt64 = 3_500_000_000
   ) {
-    self.request = request
+    self.request = request ?? { input in
+      try await AIServiceFactory.makeService().request(input: input)
+    }
+    if let streamingRequest {
+      self.streamingRequest = streamingRequest
+    } else if request == nil {
+      self.streamingRequest = { input, onPartialResponse in
+        try await AIServiceFactory.makeService().request(
+          input: input,
+          onPartialResponse: onPartialResponse
+        )
+      }
+    } else {
+      self.streamingRequest = nil
+    }
     self.minimumThinkingDurationNanoseconds = minimumThinkingDurationNanoseconds
     self.responseDisplayDuration = responseDisplayDuration
     self.failureDisplayDurationNanoseconds = failureDisplayDurationNanoseconds
@@ -117,15 +143,30 @@ final class ConversationViewModel: ObservableObject {
       guard let self else { return }
 
       let thinkingStartedAt = DispatchTime.now().uptimeNanoseconds
+      var receivedPartialResponse = false
       let result: Result<String, Error>
       do {
-        result = .success(try await request(text))
+        let input = contextualInput(for: text)
+        if let streamingRequest {
+          result = .success(
+            try await streamingRequest(input) { [weak self] partialResponse in
+              guard let self, !Task.isCancelled else { return }
+              let displayText = NotchResponseFormatter.displayText(from: partialResponse)
+              guard !displayText.isEmpty else { return }
+
+              receivedPartialResponse = true
+              state = .response(displayText)
+            }
+          )
+        } else {
+          result = .success(try await request(input))
+        }
       } catch {
         result = .failure(error)
       }
 
       let thinkingElapsed = DispatchTime.now().uptimeNanoseconds - thinkingStartedAt
-      if thinkingElapsed < minimumThinkingDurationNanoseconds {
+      if !receivedPartialResponse, thinkingElapsed < minimumThinkingDurationNanoseconds {
         try? await Task.sleep(
           nanoseconds: minimumThinkingDurationNanoseconds - thinkingElapsed
         )
@@ -140,6 +181,7 @@ final class ConversationViewModel: ObservableObject {
           state = .failure("Cove didn’t return a response.")
           displayDuration = failureDisplayDurationNanoseconds
         } else {
+          remember(user: text, assistant: displayText)
           state = .response(displayText)
           displayDuration = responseDisplayDuration(displayText)
         }
@@ -161,6 +203,33 @@ final class ConversationViewModel: ObservableObject {
     presentationTask?.cancel()
     presentationTask = nil
     state = .idle
+  }
+
+  func clearSessionContext() {
+    turns.removeAll()
+  }
+
+  private func contextualInput(for message: String) -> String {
+    guard !turns.isEmpty else { return message }
+
+    let context = turns.map { turn in
+      "User: \(turn.user)\nAssistant: \(turn.assistant)"
+    }.joined(separator: "\n")
+
+    return """
+      Conversation so far:
+      \(context)
+
+      Current user message:
+      \(message)
+      """
+  }
+
+  private func remember(user: String, assistant: String) {
+    turns.append(Turn(user: user, assistant: assistant))
+    if turns.count > Self.maximumContextTurns {
+      turns.removeFirst(turns.count - Self.maximumContextTurns)
+    }
   }
 
   nonisolated private static func readableDisplayDuration(for text: String) -> UInt64 {

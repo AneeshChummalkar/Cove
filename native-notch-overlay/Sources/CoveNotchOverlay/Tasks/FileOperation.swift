@@ -11,10 +11,30 @@ enum FileOperation: Equatable {
   case compress(String)
 
   static func parse(_ input: String) -> FileOperation? {
-    if let value = remainder(after: "create folder ", in: input) {
+    if let value = remainder(
+      afterAny: [
+        "create a new folder named ",
+        "create a folder named ",
+        "create folder named ",
+        "create a new folder ",
+        "create a folder ",
+        "create folder "
+      ],
+      in: input
+    ) {
       return .createFolder(value)
     }
-    if let value = remainder(after: "create file ", in: input) {
+    if let value = remainder(
+      afterAny: [
+        "create a new file named ",
+        "create a file named ",
+        "create file named ",
+        "create a new file ",
+        "create a file ",
+        "create file "
+      ],
+      in: input
+    ) {
       return .createFile(value)
     }
     if let parts = pair(command: "rename ", separator: " to ", input: input) {
@@ -37,6 +57,15 @@ enum FileOperation: Equatable {
     }
     if let value = remainder(after: "compress ", in: input) {
       return .compress(value)
+    }
+    return nil
+  }
+
+  private static func remainder(afterAny prefixes: [String], in input: String) -> String? {
+    for prefix in prefixes {
+      if let value = remainder(after: prefix, in: input) {
+        return value
+      }
     }
     return nil
   }

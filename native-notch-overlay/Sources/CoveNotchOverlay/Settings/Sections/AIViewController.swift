@@ -141,11 +141,32 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     let provider = SettingsStore.shared.aiProvider
     saveAPIKey(for: provider)
 
+    if provider == .gemini, let credentialFailure = geminiCredentialFailure() {
+      print("[Gemini][Connection Test] \(credentialFailure)")
+      showAlert(
+        message: "Connection failed.",
+        information: credentialFailure,
+        style: .warning
+      )
+      return
+    }
+
     isTestingConnection = true
     testConnectionButton.title = "Testing..."
     updateTestConnectionButton()
-    let selectedModel = selectedModelDisplayName(for: provider)
+    let selectedModel = provider == .gemini
+      ? GeminiClient.apiModelIdentifier(for: SettingsStore.shared.geminiModel)
+      : selectedModelDisplayName(for: provider)
+    if provider == .gemini {
+      print(
+        "[Gemini][Connection Test] Settings model selection: "
+          + SettingsStore.shared.geminiModel.rawValue
+      )
+    }
     let service = AIServiceFactory.makeSelectedService()
+    if provider == .gemini {
+      print("[Gemini][Connection Test] Provider service instantiated")
+    }
 
     Task { [weak self] in
       do {
@@ -169,13 +190,54 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
           self.updateTestConnectionButton()
           self.showAlert(
             message: "Connection failed.",
-            information: (error as? AIServiceError)?.connectionDescription
-              ?? error.localizedDescription,
+            information: self.connectionFailureDescription(
+              for: error,
+              provider: provider
+            ),
             style: .warning
           )
         }
       }
     }
+  }
+
+  private func geminiCredentialFailure() -> String? {
+    let enteredKey = apiKeyField.stringValue
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !enteredKey.isEmpty else {
+      return "Missing Gemini API key. Enter a key before testing the connection."
+    }
+
+    guard let storedKey = SettingsStore.shared.geminiAPIKey?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !storedKey.isEmpty else {
+      return "The Gemini API key could not be loaded from macOS Keychain."
+    }
+    guard storedKey == enteredKey else {
+      return "The Gemini API key loaded from Keychain does not match the value in Settings."
+    }
+
+    print("[Gemini][Connection Test] API key loaded from Keychain and matches Settings (value not logged)")
+    return nil
+  }
+
+  private func connectionFailureDescription(
+    for error: Error,
+    provider: AIProvider
+  ) -> String {
+    guard let serviceError = error as? AIServiceError else {
+      return error.localizedDescription
+    }
+    guard provider == .gemini else {
+      return serviceError.connectionDescription
+    }
+
+    if case .provider(.gemini, _, let reason) = serviceError,
+       let reason,
+       !reason.isEmpty {
+      return reason
+    }
+    return serviceError.connectionDescription
   }
 
   private func updateTestConnectionButton() {

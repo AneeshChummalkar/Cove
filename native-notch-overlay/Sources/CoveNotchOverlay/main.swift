@@ -6,6 +6,7 @@ import SwiftUI
 private let compactPanelHeight: CGFloat = 46
 private let expandedPanelWidth: CGFloat = 438
 private let expandedPanelHeight: CGFloat = 76
+private let textModePanelHeight: CGFloat = expandedPanelHeight + 26
 private let minimumCompactPanelWidth: CGFloat = 188
 private let notchHorizontalPadding: CGFloat = 34
 private let notchAttachOverlap: CGFloat = 11
@@ -117,6 +118,7 @@ final class CapsuleView: NSView {
   var onSettingsPressed: ((NSButton) -> Void)?
   var onTaskPresentationStarted: (() -> Void)?
   var onTaskPresentationFinished: (() -> Void)?
+  var onConversationPresentationStarted: (() -> Void)?
   var onConversationPresentationFinished: (() -> Void)?
   var onTextEditingChanged: ((Bool) -> Void)?
   var onProcessingChanged: ((Bool) -> Void)?
@@ -148,6 +150,7 @@ final class CapsuleView: NSView {
   private var taskPresentationState: TaskPresentationState = .idle
   private var taskActivityKind: TaskActivityKind?
   private var conversationPresentationState: ConversationPresentationState = .idle
+  private var currentMode: CoveMode = .idle
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -292,7 +295,9 @@ final class CapsuleView: NSView {
       .removeDuplicates()
       .sink { [weak self] mode in
         guard let self else { return }
+        currentMode = mode
         render(mode: mode, taskState: taskPresentationViewModel.state)
+        updateThinkingBorder()
       }
 
     taskPresentationCancellable = taskPresentationViewModel.$state
@@ -325,19 +330,23 @@ final class CapsuleView: NSView {
     let tone: ThinkingBorderTone?
     switch taskPresentationState {
     case .thinking:
-      tone = .blue
+      tone = taskActivityKind == .search ? .yellow : .green
     case .executing:
       tone = taskActivityKind == .search ? .yellow : .green
     case .failure:
       tone = .red
-    case .idle, .success:
+    case .success:
+      tone = taskActivityKind == .search ? .yellow : .green
+    case .idle:
       switch conversationPresentationState {
       case .thinking:
         tone = .blue
+      case .response:
+        tone = .blue
       case .failure:
         tone = .red
-      case .idle, .response:
-        tone = nil
+      case .idle:
+        tone = currentMode == .hoverPrompt ? .idle : nil
       }
     }
 
@@ -379,6 +388,7 @@ final class CapsuleView: NSView {
       CoveViewModel.shared.returnToIdle()
       onTaskPresentationStarted?()
     case .conversation:
+      onConversationPresentationStarted?()
       CoveViewModel.shared.showResponse()
     }
   }
@@ -540,6 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var isEditingText = false
   private var isAwaitingPromptFocus = false
   private var isProcessing = false
+  private var isTextModeActive = false
   private var suppressesHoverUntilExit = false
   private var lastLoggedNotchDescription = ""
   private var springFrame: SpringFrame?
@@ -657,13 +668,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self.showSettingsWindow()
     }
     capsuleView.onTaskPresentationStarted = { [weak self] in
-      self?.setOverlayState(.expanded)
+      guard let self else { return }
+      setTextModeActive(false)
+      setOverlayState(.expanded)
     }
     capsuleView.onTaskPresentationFinished = { [weak self] in
       guard let self else { return }
       suppressesHoverUntilExit = true
       isHovering = false
       setOverlayState(.compact)
+      setTextModeActive(false)
       Task { @MainActor in
         CoveViewModel.shared.returnToIdle()
       }
@@ -673,9 +687,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       suppressesHoverUntilExit = true
       isHovering = false
       setOverlayState(.compact)
+      setTextModeActive(false)
       Task { @MainActor in
         CoveViewModel.shared.returnToIdle()
       }
+    }
+    capsuleView.onConversationPresentationStarted = { [weak self] in
+      guard let self else { return }
+      setTextModeActive(true)
+      setOverlayState(.expanded)
     }
     capsuleView.onTextEditingChanged = { [weak self] isEditing in
       guard let self else { return }
@@ -825,7 +845,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         height: compactPanelHeight
       )
     case .expanded:
-      return NSSize(width: expandedPanelWidth, height: expandedPanelHeight)
+      return NSSize(
+        width: expandedPanelWidth,
+        height: isTextModeActive ? textModePanelHeight : expandedPanelHeight
+      )
     }
   }
 
@@ -973,6 +996,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     suppressesHoverUntilExit = true
     applicationActiveBeforePrompt = nil
     setOverlayState(.compact)
+    setTextModeActive(false)
 
     Task { @MainActor in
       CoveViewModel.shared.returnToIdle()
@@ -1076,6 +1100,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let metrics = notchMetrics(for: screen)
     let targetFrame = panelFrame(for: nextState, metrics: metrics)
     animatePanel(to: targetFrame)
+  }
+
+  private func setTextModeActive(_ isActive: Bool) {
+    guard isTextModeActive != isActive else { return }
+    isTextModeActive = isActive
+
+    guard overlayState == .expanded, let screen = primaryScreen() else { return }
+    let metrics = notchMetrics(for: screen)
+    animatePanel(to: panelFrame(for: .expanded, metrics: metrics))
   }
 
   private func animatePanel(to targetFrame: NSRect) {

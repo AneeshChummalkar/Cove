@@ -2,6 +2,7 @@ import AppKit
 import QuartzCore
 
 enum ThinkingBorderTone: Equatable {
+  case idle
   case blue
   case green
   case yellow
@@ -9,6 +10,8 @@ enum ThinkingBorderTone: Equatable {
 
   var color: NSColor {
     switch self {
+    case .idle:
+      return NSColor(srgbRed: 0.30, green: 0.62, blue: 1.00, alpha: 1)
     case .blue:
       return NSColor(srgbRed: 0.30, green: 0.62, blue: 1.00, alpha: 1)
     case .green:
@@ -59,7 +62,7 @@ final class ThinkingBorderView: NSView {
     tone = nextTone
 
     if let nextTone {
-      updateColors(for: nextTone.color)
+      updateColors(for: nextTone)
       startOrbitingIfNeeded()
     }
 
@@ -108,7 +111,24 @@ final class ThinkingBorderView: NSView {
     gradient.locations = [0, 0.50, 0.72, 0.86, 1]
   }
 
-  private func updateColors(for color: NSColor) {
+  private func updateColors(for tone: ThinkingBorderTone) {
+    if tone == .idle {
+      let colors = [
+        ThinkingBorderTone.blue.color.withAlphaComponent(0.42).cgColor,
+        ThinkingBorderTone.green.color.withAlphaComponent(0.36).cgColor,
+        ThinkingBorderTone.yellow.color.withAlphaComponent(0.34).cgColor,
+        ThinkingBorderTone.red.color.withAlphaComponent(0.36).cgColor,
+        ThinkingBorderTone.blue.color.withAlphaComponent(0.42).cgColor
+      ]
+      bloomLayer.colors = colors
+      bloomLayer.locations = [0, 0.25, 0.50, 0.75, 1]
+      bloomContainerLayer.shadowColor = NSColor.white.withAlphaComponent(0.28).cgColor
+      highlightLayer.colors = colors
+      highlightLayer.locations = [0, 0.25, 0.50, 0.75, 1]
+      return
+    }
+
+    let color = tone.color
     let clear = color.withAlphaComponent(0).cgColor
     let soft = color.withAlphaComponent(0.12).cgColor
     let medium = color.withAlphaComponent(0.46).cgColor
@@ -116,8 +136,10 @@ final class ThinkingBorderView: NSView {
     let colors = [clear, soft, medium, bright, clear]
 
     bloomLayer.colors = colors
+    bloomLayer.locations = [0, 0.50, 0.72, 0.86, 1]
     bloomContainerLayer.shadowColor = color.cgColor
     highlightLayer.colors = colors
+    highlightLayer.locations = [0, 0.50, 0.72, 0.86, 1]
   }
 
   private func updateLayerGeometry(notchBounds: CGRect) {
@@ -126,7 +148,13 @@ final class ThinkingBorderView: NSView {
     defer { CATransaction.commit() }
 
     let presentationBounds = bounds
-    let cornerRadius = min(notchBounds.width, notchBounds.height) / 2
+    let presentationCornerRadius = superview?.layer?.presentation()?.cornerRadius
+      ?? superview?.layer?.cornerRadius
+      ?? min(notchBounds.width, notchBounds.height) / 2
+    let cornerRadius = min(
+      presentationCornerRadius,
+      min(notchBounds.width, notchBounds.height) / 2
+    )
     layer?.cornerRadius = cornerRadius
     layer?.cornerCurve = .continuous
     bloomContainerLayer.frame = presentationBounds

@@ -73,6 +73,9 @@ final class TaskPresentationViewModel: ObservableObject {
         if case .failure = resultState {
           try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
           guard !Task.isCancelled else { return }
+        } else if case .systemControl = task {
+          try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
+          guard !Task.isCancelled else { return }
         }
       }
 
@@ -91,6 +94,8 @@ final class TaskPresentationViewModel: ObservableObject {
       return name.lowercased().hasPrefix("search ") ? .search : .systemAction
     case .fileOperation, .confirmFileOperation:
       return .systemAction
+    case .systemControl:
+      return .systemAction
     }
   }
 
@@ -102,6 +107,8 @@ final class TaskPresentationViewModel: ObservableObject {
       return "Opening \(appName)..."
     case .fileOperation, .confirmFileOperation:
       return "Working with files..."
+    case .systemControl(let command):
+      return command.executingMessage
     }
   }
 
@@ -121,6 +128,49 @@ final class TaskPresentationViewModel: ObservableObject {
       return .failure(message)
     case .nativeCard:
       return .success("Task completed")
+    }
+  }
+}
+
+private extension SystemControlCommand {
+  var executingMessage: String {
+    switch self {
+    case .brightness(.increase):
+      return "Increasing brightness..."
+    case .brightness(.decrease):
+      return "Decreasing brightness..."
+    case .brightness:
+      return "Setting brightness..."
+    case .volume(.increase):
+      return "Increasing volume..."
+    case .volume(.decrease):
+      return "Decreasing volume..."
+    case .volume:
+      return "Setting volume..."
+    case .mute(true):
+      return "Muting..."
+    case .mute(false):
+      return "Unmuting..."
+    case .wifi(true):
+      return "Enabling Wi-Fi..."
+    case .wifi(false):
+      return "Disabling Wi-Fi..."
+    case .bluetooth(true):
+      return "Enabling Bluetooth..."
+    case .bluetooth(false):
+      return "Disabling Bluetooth..."
+    case .darkMode(true):
+      return "Enabling Dark Mode..."
+    case .darkMode(false):
+      return "Disabling Dark Mode..."
+    case .nightShift(true):
+      return "Enabling Night Shift..."
+    case .nightShift(false):
+      return "Disabling Night Shift..."
+    case .focus(true):
+      return "Enabling Focus..."
+    case .focus(false):
+      return "Disabling Focus..."
     }
   }
 }

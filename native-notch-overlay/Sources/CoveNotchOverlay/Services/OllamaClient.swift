@@ -3,6 +3,7 @@ import Foundation
 final class OllamaClient {
   private let endpoint = URL(string: "http://127.0.0.1:11434/api/chat")!
   private let httpClient: JSONHTTPClient
+  private let streamingHTTPClient: StreamingHTTPClient
   private let settingsStore: any AIProviderSettings
 
   init(
@@ -10,7 +11,63 @@ final class OllamaClient {
     settingsStore: any AIProviderSettings = SettingsStore.shared
   ) {
     httpClient = JSONHTTPClient(session: session)
+    streamingHTTPClient = StreamingHTTPClient(session: session)
     self.settingsStore = settingsStore
+  }
+
+  func requestStreaming(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 5
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let apiKey = nonEmpty(settingsStore.ollamaAPIKey) {
+      request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    }
+
+    var output = ""
+    do {
+      try await streamingHTTPClient.sendNewlineDelimitedJSON(
+        request,
+        body: requestBody(input: input, stream: true)
+      ) { data in
+        let response = try JSONDecoder().decode(ResponseBody.self, from: data)
+        let delta = response.message.content
+        guard !delta.isEmpty else { return }
+        output += delta
+        await onPartialResponse(output)
+      }
+    } catch let error as AIServiceError {
+      throw error
+    } catch let error as JSONHTTPClientError {
+      throw AIServiceError.from(
+        error,
+        provider: .local,
+        apiMessage: Self.apiMessage(from: error)
+      )
+    } catch {
+      throw AIServiceError.provider(provider: .local, kind: .invalidResponse)
+    }
+
+    let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedOutput.isEmpty else {
+      throw AIServiceError.provider(provider: .local, kind: .emptyResponse)
+    }
+    return trimmedOutput
+  }
+
+  private func requestBody(input: String, stream: Bool) -> RequestBody {
+    RequestBody(
+      model: settingsStore.ollamaModel.rawValue,
+      messages: [
+        .init(role: "system", content: AIRequestStyle.notchInstructions),
+        .init(role: "user", content: input)
+      ],
+      stream: stream,
+      options: .init(numPredict: 512)
+    )
   }
 
   func request(input: String) async throws -> String {
@@ -25,15 +82,7 @@ final class OllamaClient {
     do {
       let response: ResponseBody = try await httpClient.send(
         request,
-        body: RequestBody(
-          model: settingsStore.ollamaModel.rawValue,
-          messages: [
-            .init(role: "system", content: AIRequestStyle.notchInstructions),
-            .init(role: "user", content: input)
-          ],
-          stream: false,
-          options: .init(numPredict: 512)
-        )
+        body: requestBody(input: input, stream: false)
       )
       let output = response.message.content
         .trimmingCharacters(in: .whitespacesAndNewlines)

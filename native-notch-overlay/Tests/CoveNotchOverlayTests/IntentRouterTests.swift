@@ -19,6 +19,7 @@ final class IntentRouterTests: XCTestCase {
     XCTAssertEqual(router.route("open spotify"), .task(.openApp("Spotify")))
     XCTAssertEqual(router.route("open xcode"), .task(.openApp("Xcode")))
     XCTAssertEqual(router.route("open google chrome"), .task(.openApp("Google Chrome")))
+    XCTAssertEqual(router.route("Open Downloads"), .task(.openApp("Downloads")))
   }
 
   func testMultipleSupportedCommandsRouteAsAnOrderedTaskSequence() {
@@ -33,6 +34,23 @@ final class IntentRouterTests: XCTestCase {
 
     XCTAssertEqual(
       router.route("Open Safari and then Finder and then Terminal"),
+      .tasks([
+        .openApp("Safari"),
+        .openApp("Finder"),
+        .openApp("Terminal")
+      ])
+    )
+
+    XCTAssertEqual(
+      router.route("Open Safari and Finder"),
+      .tasks([
+        .openApp("Safari"),
+        .openApp("Finder")
+      ])
+    )
+
+    XCTAssertEqual(
+      router.route("Open Safari, Finder and Terminal"),
       .tasks([
         .openApp("Safari"),
         .openApp("Finder"),
@@ -61,6 +79,14 @@ final class IntentRouterTests: XCTestCase {
       .task(.fileOperation(.createFolder("AI Projects")))
     )
     XCTAssertEqual(
+      router.route("Create a folder named Projects"),
+      .task(.fileOperation(.createFolder("Projects")))
+    )
+    XCTAssertEqual(
+      router.route("Create a file named notes.txt"),
+      .task(.fileOperation(.createFile("notes.txt")))
+    )
+    XCTAssertEqual(
       router.route("rename notes.txt to notes_old.txt"),
       .task(
         .fileOperation(
@@ -73,5 +99,62 @@ final class IntentRouterTests: XCTestCase {
       .task(.fileOperation(.delete(name: "Test", folderOnly: true)))
     )
     XCTAssertEqual(router.route("yes"), .task(.confirmFileOperation))
+  }
+
+  func testBrightnessAndVolumeCommandsUseSystemControlPipeline() {
+    XCTAssertEqual(
+      router.route("Increase brightness"),
+      .task(.systemControl(.brightness(.increase)))
+    )
+    XCTAssertEqual(
+      router.route("Decrease brightness"),
+      .task(.systemControl(.brightness(.decrease)))
+    )
+    XCTAssertEqual(
+      router.route("Brightness 60%"),
+      .task(.systemControl(.brightness(.set(60))))
+    )
+    XCTAssertEqual(
+      router.route("Maximum brightness"),
+      .task(.systemControl(.brightness(.maximum)))
+    )
+    XCTAssertEqual(
+      router.route("Minimum brightness"),
+      .task(.systemControl(.brightness(.minimum)))
+    )
+    XCTAssertEqual(
+      router.route("Increase volume"),
+      .task(.systemControl(.volume(.increase)))
+    )
+    XCTAssertEqual(
+      router.route("Volume 80%"),
+      .task(.systemControl(.volume(.set(80))))
+    )
+    XCTAssertEqual(router.route("Mute"), .task(.systemControl(.mute(true))))
+    XCTAssertEqual(router.route("Unmute"), .task(.systemControl(.mute(false))))
+  }
+
+  func testToggleCommandsUseSystemControlPipeline() {
+    let commands: [(String, SystemControlCommand)] = [
+      ("Turn Wi-Fi on", .wifi(true)),
+      ("Turn Wi-Fi off", .wifi(false)),
+      ("Turn Bluetooth on", .bluetooth(true)),
+      ("Turn Bluetooth off", .bluetooth(false)),
+      ("Enable Dark Mode", .darkMode(true)),
+      ("Disable Dark Mode", .darkMode(false)),
+      ("Enable Night Shift", .nightShift(true)),
+      ("Disable Night Shift", .nightShift(false)),
+      ("Enable Focus", .focus(true)),
+      ("Disable Focus", .focus(false))
+    ]
+
+    for (prompt, command) in commands {
+      XCTAssertEqual(router.route(prompt), .task(.systemControl(command)), prompt)
+    }
+  }
+
+  func testInvalidSystemLevelsRemainConversationPrompts() {
+    XCTAssertEqual(router.route("Brightness 101%"), .conversation)
+    XCTAssertEqual(router.route("Volume 200%"), .conversation)
   }
 }

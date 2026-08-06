@@ -138,6 +138,31 @@ final class TaskPresentationTests: XCTestCase {
 
     presentation.present(.openApp("Search Cove documentation"))
     XCTAssertEqual(presentation.activityKind, .search)
+
+    presentation.present(.systemControl(.brightness(.increase)))
+    XCTAssertEqual(presentation.activityKind, .systemAction)
+  }
+
+  @MainActor
+  func testSystemControlShowsNativeFeedbackBeforeCollapsing() async {
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(
+        log: { _ in },
+        systemControlResolver: { _ in .status("Brightness 60%.") }
+      ),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
+      minimumExecutionDurationNanoseconds: 1_000_000,
+      resultDisplayDurationNanoseconds: 60_000_000
+    )
+
+    presentation.present(.systemControl(.brightness(.set(60))))
+    XCTAssertEqual(presentation.state, .thinking)
+
+    try? await Task.sleep(nanoseconds: 15_000_000)
+    XCTAssertEqual(presentation.state, .success("Brightness 60%."))
+
+    try? await Task.sleep(nanoseconds: 70_000_000)
+    XCTAssertEqual(presentation.state, .idle)
   }
 
   @MainActor

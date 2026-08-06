@@ -37,6 +37,38 @@ final class AIProviderTests: XCTestCase {
     XCTAssertEqual(output, "Hi!")
   }
 
+  @MainActor
+  func testOpenAIStreamsTextDeltas() async throws {
+    let settings = MockProviderSettings()
+    settings.openAIAPIKey = "openai-key"
+    let session = stubSession { request in
+      let body = try self.jsonBody(request)
+      XCTAssertEqual(body["stream"] as? Bool, true)
+      return Self.response(
+        for: request,
+        contentType: "text/event-stream",
+        json: """
+          data: {"type":"response.created"}
+
+          data: {"type":"response.output_text.delta","delta":"Hi"}
+
+          data: {"type":"response.output_text.delta","delta":" there."}
+
+          data: {"type":"response.completed"}
+
+          """
+      )
+    }
+    var updates: [String] = []
+
+    let output = try await OpenAIService(
+      client: OpenAIClient(session: session, settingsStore: settings)
+    ).request(input: "Hi") { updates.append($0) }
+
+    XCTAssertEqual(updates, ["Hi", "Hi there."])
+    XCTAssertEqual(output, "Hi there.")
+  }
+
   func testClaudeUsesMessagesAPIAndDecodesText() async throws {
     let settings = MockProviderSettings()
     settings.claudeAPIKey = "claude-key"
@@ -66,6 +98,39 @@ final class AIProviderTests: XCTestCase {
     XCTAssertEqual(output, "I'm Cove.")
   }
 
+  @MainActor
+  func testClaudeStreamsTextDeltas() async throws {
+    let settings = MockProviderSettings()
+    settings.claudeAPIKey = "claude-key"
+    let session = stubSession { request in
+      let body = try self.jsonBody(request)
+      XCTAssertEqual(body["stream"] as? Bool, true)
+      return Self.response(
+        for: request,
+        contentType: "text/event-stream",
+        json: """
+          event: content_block_delta
+          data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Recursion"}}
+
+          event: content_block_delta
+          data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" calls itself."}}
+
+          event: message_stop
+          data: {"type":"message_stop"}
+
+          """
+      )
+    }
+    var updates: [String] = []
+
+    let output = try await ClaudeService(
+      client: ClaudeClient(session: session, settingsStore: settings)
+    ).request(input: "Explain recursion") { updates.append($0) }
+
+    XCTAssertEqual(updates, ["Recursion", "Recursion calls itself."])
+    XCTAssertEqual(output, "Recursion calls itself.")
+  }
+
   func testGeminiUsesGenerateContentAndDecodesText() async throws {
     let settings = MockProviderSettings()
     settings.geminiAPIKey = "gemini-key"
@@ -80,10 +145,7 @@ final class AIProviderTests: XCTestCase {
       XCTAssertNotNil(body["contents"] as? [[String: Any]])
       let generationConfig = try XCTUnwrap(body["generationConfig"] as? [String: Any])
       XCTAssertEqual(generationConfig["maxOutputTokens"] as? Int, 512)
-      XCTAssertEqual(
-        (generationConfig["thinkingConfig"] as? [String: Any])?["thinkingLevel"] as? String,
-        "minimal"
-      )
+      XCTAssertNil(generationConfig["thinkingConfig"])
       return Self.response(
         for: request,
         json: """
@@ -100,6 +162,36 @@ final class AIProviderTests: XCTestCase {
     ).request(input: "Explain recursion")
 
     XCTAssertEqual(output, "Recursion is self-reference with a stopping condition.")
+  }
+
+  @MainActor
+  func testGeminiStreamsContentChunks() async throws {
+    let settings = MockProviderSettings()
+    settings.geminiAPIKey = "gemini-key"
+    let session = stubSession { request in
+      XCTAssertEqual(
+        request.url?.absoluteString,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:streamGenerateContent?alt=sse"
+      )
+      return Self.response(
+        for: request,
+        contentType: "text/event-stream",
+        json: """
+          data: {"candidates":[{"content":{"parts":[{"text":"Fast"}]}}]}
+
+          data: {"candidates":[{"content":{"parts":[{"text":" response."}]}}]}
+
+          """
+      )
+    }
+    var updates: [String] = []
+
+    let output = try await GeminiService(
+      client: GeminiClient(session: session, settingsStore: settings)
+    ).request(input: "Be concise") { updates.append($0) }
+
+    XCTAssertEqual(updates, ["Fast", "Fast response."])
+    XCTAssertEqual(output, "Fast response.")
   }
 
   func testGeminiUnavailableModelSurfacesAPIErrorCleanly() async throws {
@@ -128,6 +220,201 @@ final class AIProviderTests: XCTestCase {
     }
   }
 
+  func testGeminiUsesTheModelSelectedInSettingsAndLogsConnectionDiagnostics() async throws {
+    let settings = MockProviderSettings()
+    settings.geminiAPIKey = "gemini-key"
+    settings.geminiModel = .pro
+    var logs: [String] = []
+    let session = stubSession { request in
+      XCTAssertEqual(
+        request.url?.absoluteString,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent"
+      )
+      return Self.response(
+        for: request,
+        json: #"{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}"#
+      )
+    }
+
+    let output = try await GeminiClient(
+      session: session,
+      settingsStore: settings,
+      log: { logs.append($0) }
+    ).request(input: "Reply with OK.")
+
+    XCTAssertEqual(output, "OK")
+    XCTAssertTrue(logs.contains { $0.contains("Provider instantiated: GeminiClient") })
+    XCTAssertTrue(logs.contains { $0.contains("API key load: present") })
+    XCTAssertTrue(logs.contains { $0.contains("Settings model selection: gemini-2.5-pro") })
+    XCTAssertTrue(logs.contains { $0.contains("Selected API model: gemini-3.1-pro-preview") })
+    XCTAssertTrue(logs.contains { $0.contains("Outgoing endpoint:") })
+    XCTAssertTrue(logs.contains { $0.contains("HTTP status: 200") })
+    XCTAssertTrue(logs.contains { $0.contains("Raw response body:") && $0.contains("OK") })
+    XCTAssertFalse(logs.contains { $0.contains("gemini-key") })
+  }
+
+  func testGeminiMissingAPIKeyIsDistinguishedBeforeSending() async throws {
+    let settings = MockProviderSettings()
+    var requestWasSent = false
+    let session = stubSession { request in
+      requestWasSent = true
+      return Self.response(for: request, json: "{}")
+    }
+
+    do {
+      _ = try await GeminiClient(
+        session: session,
+        settingsStore: settings,
+        log: { _ in }
+      ).request(input: "Hi")
+      XCTFail("Expected the missing Gemini key to fail")
+    } catch let error as AIServiceError {
+      XCTAssertEqual(error.kind, .missingCredential)
+      XCTAssertTrue(error.connectionDescription.contains("No Gemini API key could be loaded"))
+    }
+    XCTAssertFalse(requestWasSent)
+  }
+
+  func testGeminiInvalidAPIKeySurfacesGoogleReason() async throws {
+    let settings = MockProviderSettings()
+    settings.geminiAPIKey = "invalid-key"
+    let session = stubSession { request in
+      Self.response(
+        for: request,
+        statusCode: 400,
+        json: """
+          {"error":{"code":400,"message":"API key not valid. Please pass a valid API key.",
+          "status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}
+          """
+      )
+    }
+
+    do {
+      _ = try await GeminiClient(
+        session: session,
+        settingsStore: settings,
+        log: { _ in }
+      ).request(input: "Hi")
+      XCTFail("Expected the invalid Gemini key to fail")
+    } catch let error as AIServiceError {
+      XCTAssertEqual(error.kind, .authentication)
+      XCTAssertTrue(error.connectionDescription.contains("Invalid API key."))
+      XCTAssertTrue(error.connectionDescription.contains("HTTP 400 / INVALID_ARGUMENT"))
+    }
+  }
+
+  func testGeminiNotFoundPresentsModelSummaryAndDetails() async throws {
+    let settings = MockProviderSettings()
+    settings.geminiAPIKey = "gemini-key"
+    let session = stubSession { request in
+      Self.response(
+        for: request,
+        statusCode: 404,
+        json: #"{"error":{"code":404,"message":"Requested URL was not found.","status":"NOT_FOUND"}}"#
+      )
+    }
+
+    do {
+      _ = try await GeminiClient(
+        session: session,
+        settingsStore: settings,
+        log: { _ in }
+      ).request(input: "Hi")
+      XCTFail("Expected the invalid Gemini endpoint to fail")
+    } catch let error as AIServiceError {
+      XCTAssertTrue(error.connectionDescription.contains("Model not found."))
+      XCTAssertTrue(error.connectionDescription.contains("Selected model: gemini-3.6-flash"))
+      XCTAssertTrue(error.connectionDescription.contains("HTTP 404 / NOT_FOUND"))
+      XCTAssertFalse(error.connectionDescription.contains("Invalid or unavailable Gemini model"))
+    }
+  }
+
+  func testGeminiHTTPFailuresPresentConciseCategoryBeforeDetails() async throws {
+    let cases: [(Int, String, String, AIProviderFailureKind)] = [
+      (401, "UNAUTHENTICATED", "Invalid API key.", .authentication),
+      (408, "DEADLINE_EXCEEDED", "Request timed out.", .unavailable),
+      (429, "RESOURCE_EXHAUSTED", "Quota exceeded. Please retry later.", .unavailable),
+      (500, "INTERNAL", "Gemini service unavailable.", .unavailable)
+    ]
+
+    for (statusCode, apiStatus, summary, expectedKind) in cases {
+      let settings = MockProviderSettings()
+      settings.geminiAPIKey = "gemini-key"
+      let session = stubSession { request in
+        Self.response(
+          for: request,
+          statusCode: statusCode,
+          json: """
+            {"error":{"code":\(statusCode),"message":"Detailed API response for model quota.",
+            "status":"\(apiStatus)"}}
+            """
+        )
+      }
+
+      do {
+        _ = try await GeminiClient(
+          session: session,
+          settingsStore: settings,
+          log: { _ in }
+        ).request(input: "Hi")
+        XCTFail("Expected HTTP \(statusCode) to fail")
+      } catch let error as AIServiceError {
+        XCTAssertEqual(error.kind, expectedKind)
+        guard case .provider(.gemini, _, let reason) = error else {
+          return XCTFail("Expected a Gemini provider error")
+        }
+        let presentedReason = try XCTUnwrap(reason)
+        XCTAssertTrue(presentedReason.hasPrefix("\(summary)\n\n"))
+        XCTAssertTrue(presentedReason.contains("HTTP \(statusCode) / \(apiStatus)"))
+        XCTAssertFalse(presentedReason.contains("Invalid or unavailable Gemini model"))
+      }
+    }
+  }
+
+  func testGeminiJSONDecodingFailureSurfacesActualReason() async throws {
+    let settings = MockProviderSettings()
+    settings.geminiAPIKey = "gemini-key"
+    let session = stubSession { request in
+      Self.response(for: request, json: #"{"unexpected":true}"#)
+    }
+
+    do {
+      _ = try await GeminiClient(
+        session: session,
+        settingsStore: settings,
+        log: { _ in }
+      ).request(input: "Hi")
+      XCTFail("Expected Gemini response decoding to fail")
+    } catch let error as AIServiceError {
+      XCTAssertEqual(error.kind, .invalidResponse)
+      XCTAssertTrue(error.connectionDescription.contains("Gemini JSON decoding failed"))
+      XCTAssertTrue(error.connectionDescription.contains("HTTP 200"))
+    }
+  }
+
+  func testGeminiNetworkAndTimeoutFailuresAreDistinct() async throws {
+    for (urlError, expectedReason) in [
+      (URLError(.notConnectedToInternet), "Gemini network failure"),
+      (URLError(.timedOut), "Gemini request timed out after 45 seconds")
+    ] {
+      let settings = MockProviderSettings()
+      settings.geminiAPIKey = "gemini-key"
+      let session = stubSession { _ in throw urlError }
+
+      do {
+        _ = try await GeminiClient(
+          session: session,
+          settingsStore: settings,
+          log: { _ in }
+        ).request(input: "Hi")
+        XCTFail("Expected Gemini transport to fail")
+      } catch let error as AIServiceError {
+        XCTAssertEqual(error.kind, .unavailable)
+        XCTAssertTrue(error.connectionDescription.contains(expectedReason))
+      }
+    }
+  }
+
   func testOllamaUsesLocalChatAPIWithoutRequiringAKey() async throws {
     let settings = MockProviderSettings()
     let session = stubSession { request in
@@ -152,6 +439,48 @@ final class AIProviderTests: XCTestCase {
     ).request(input: "Hi")
 
     XCTAssertEqual(output, "A local reply.")
+  }
+
+  @MainActor
+  func testOllamaStreamsNewlineDelimitedChunks() async throws {
+    let settings = MockProviderSettings()
+    let session = stubSession { request in
+      let body = try self.jsonBody(request)
+      XCTAssertEqual(body["stream"] as? Bool, true)
+      return Self.response(
+        for: request,
+        contentType: "application/x-ndjson",
+        json: """
+          {"message":{"role":"assistant","content":"Local"},"done":false}
+          {"message":{"role":"assistant","content":" response."},"done":true}
+          """
+      )
+    }
+    var updates: [String] = []
+
+    let output = try await OllamaService(
+      client: OllamaClient(session: session, settingsStore: settings)
+    ).request(input: "Hi") { updates.append($0) }
+
+    XCTAssertEqual(updates, ["Local", "Local response."])
+    XCTAssertEqual(output, "Local response.")
+  }
+
+  func testNativeInstructionsPreferShortActionableAnswers() {
+    XCTAssertTrue(AIRequestStyle.notchInstructions.contains("one to three short"))
+    XCTAssertTrue(AIRequestStyle.notchInstructions.contains("actionable"))
+    XCTAssertTrue(AIRequestStyle.notchInstructions.contains("summary first"))
+  }
+
+  @MainActor
+  func testServiceWithoutStreamingPreservesFullResponseBehavior() async throws {
+    var updates: [String] = []
+    let service = StubAIService { "Complete response" }
+
+    let output = try await service.request(input: "Hi") { updates.append($0) }
+
+    XCTAssertEqual(output, "Complete response")
+    XCTAssertTrue(updates.isEmpty)
   }
 
   func testUnavailableOllamaReturnsFriendlyFailure() async throws {
@@ -329,13 +658,14 @@ final class AIProviderTests: XCTestCase {
   private static func response(
     for request: URLRequest,
     statusCode: Int = 200,
+    contentType: String = "application/json",
     json: String
   ) -> (HTTPURLResponse, Data) {
     let response = HTTPURLResponse(
       url: request.url!,
       statusCode: statusCode,
       httpVersion: nil,
-      headerFields: ["Content-Type": "application/json"]
+      headerFields: ["Content-Type": contentType]
     )!
     return (response, Data(json.utf8))
   }

@@ -102,6 +102,7 @@ final class OpenAIClient {
 
   private let endpoint = URL(string: "https://api.openai.com/v1/responses")!
   private let httpClient: JSONHTTPClient
+  private let streamingHTTPClient: StreamingHTTPClient
   private let settingsStore: any AIProviderSettings
 
   init(
@@ -109,6 +110,7 @@ final class OpenAIClient {
     settingsStore: any AIProviderSettings = SettingsStore.shared
   ) {
     httpClient = JSONHTTPClient(session: session)
+    streamingHTTPClient = StreamingHTTPClient(session: session)
     self.settingsStore = settingsStore
   }
 
@@ -131,7 +133,8 @@ final class OpenAIClient {
           instructions: AIRequestStyle.notchInstructions,
           input: input,
           reasoning: .init(effort: "minimal"),
-          maxOutputTokens: 512
+          maxOutputTokens: 512,
+          stream: nil
         )
       )
       if let responseError = envelope.error {
@@ -142,7 +145,66 @@ final class OpenAIClient {
       throw error
     } catch let error as JSONHTTPClientError {
       throw Self.map(error)
+    } catch {
+      throw OpenAIClientError.responseDecoding(error)
     }
+  }
+
+  func sendStreaming(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    guard let apiKey = Self.nonEmpty(settingsStore.openAIAPIKey) else {
+      throw OpenAIClientError.missingAPIKey
+    }
+
+    var request = URLRequest(url: endpoint)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 45
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+    var output = ""
+    do {
+      try await streamingHTTPClient.sendServerSentEvents(
+        request,
+        body: RequestBody(
+          model: settingsStore.openAIModel.rawValue,
+          instructions: AIRequestStyle.notchInstructions,
+          input: input,
+          reasoning: .init(effort: "minimal"),
+          maxOutputTokens: 512,
+          stream: true
+        )
+      ) { data in
+        let event = try JSONDecoder().decode(StreamEvent.self, from: data)
+        if event.type == "response.output_text.delta", let delta = event.delta {
+          output += delta
+          await onPartialResponse(output)
+        } else if event.type == "error", let error = event.error {
+          throw OpenAIClientError.response(error)
+        }
+      }
+    } catch let error as OpenAIClientError {
+      throw error
+    } catch let error as JSONHTTPClientError {
+      throw Self.map(error)
+    } catch {
+      throw OpenAIClientError.responseDecoding(error)
+    }
+
+    let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedOutput.isEmpty else {
+      throw OpenAIClientError.response(
+        OpenAIAPIError(
+          message: "OpenAI returned an empty response.",
+          type: nil,
+          code: nil,
+          param: nil
+        )
+      )
+    }
+    return trimmedOutput
   }
 
   func send(input: String, completion: @escaping Completion) {
@@ -190,6 +252,7 @@ final class OpenAIClient {
     let input: String
     let reasoning: Reasoning
     let maxOutputTokens: Int
+    let stream: Bool?
 
     enum CodingKeys: String, CodingKey {
       case model
@@ -197,7 +260,14 @@ final class OpenAIClient {
       case input
       case reasoning
       case maxOutputTokens = "max_output_tokens"
+      case stream
     }
+  }
+
+  private struct StreamEvent: Decodable {
+    let type: String
+    let delta: String?
+    let error: OpenAIAPIError?
   }
 
   private struct Reasoning: Encodable {

@@ -1,7 +1,22 @@
 import Foundation
 
+typealias AIResponseUpdate = @MainActor (String) -> Void
+
 protocol AIService {
   func request(input: String) async throws -> String
+  func request(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String
+}
+
+extension AIService {
+  func request(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    try await request(input: input)
+  }
 }
 
 protocol AIProviderSettings: AnyObject {
@@ -116,9 +131,13 @@ enum AIServiceError: LocalizedError {
 
 enum AIRequestStyle {
   static let notchInstructions = """
-    Answer as a concise native macOS assistant. Use plain text with no Markdown. \
-    Prefer one short paragraph that fits in three to five lines. Do not use headings, \
-    lists, or code blocks unless the user explicitly asks for them.
+    Act as a concise native macOS assistant, not a chatbot. Answer directly in plain text \
+    with no Markdown. Default to one to three short, actionable lines. Skip introductions, \
+    filler, repeated questions, offers to do more, and long paragraphs. For a simple greeting, \
+    reply with one brief phrase such as “Hi.” or “Ready.” If a topic genuinely needs more \
+    explanation, give the essential summary first and include only necessary detail. Do not use \
+    headings, lists, or code blocks unless explicitly requested. When conversation context is \
+    included, use it to resolve follow-up references and answer only the current user message.
     """
 }
 
@@ -141,6 +160,20 @@ final class OpenAIService: AIService {
       throw error.aiServiceError
     }
   }
+
+  func request(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    do {
+      return try await client.sendStreaming(
+        input: input,
+        onPartialResponse: onPartialResponse
+      )
+    } catch let error as OpenAIClientError {
+      throw error.aiServiceError
+    }
+  }
 }
 
 final class ClaudeService: AIService {
@@ -152,6 +185,16 @@ final class ClaudeService: AIService {
 
   func request(input: String) async throws -> String {
     try await client.request(input: input)
+  }
+
+  func request(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    try await client.requestStreaming(
+      input: input,
+      onPartialResponse: onPartialResponse
+    )
   }
 }
 
@@ -165,6 +208,16 @@ final class GeminiService: AIService {
   func request(input: String) async throws -> String {
     try await client.request(input: input)
   }
+
+  func request(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    try await client.requestStreaming(
+      input: input,
+      onPartialResponse: onPartialResponse
+    )
+  }
 }
 
 final class OllamaService: AIService {
@@ -176,6 +229,16 @@ final class OllamaService: AIService {
 
   func request(input: String) async throws -> String {
     try await client.request(input: input)
+  }
+
+  func request(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    try await client.requestStreaming(
+      input: input,
+      onPartialResponse: onPartialResponse
+    )
   }
 }
 
@@ -201,16 +264,39 @@ final class ProviderFallbackService: AIService {
   }
 
   func request(input: String) async throws -> String {
+    try await performRequest(input: input, onPartialResponse: nil)
+  }
+
+  func request(
+    input: String,
+    onPartialResponse: @escaping AIResponseUpdate
+  ) async throws -> String {
+    try await performRequest(input: input, onPartialResponse: onPartialResponse)
+  }
+
+  private func performRequest(
+    input: String,
+    onPartialResponse: AIResponseUpdate?
+  ) async throws -> String {
     let providers = candidateProviders()
     var failures: [AIServiceError] = []
 
     for provider in providers {
       guard let service = serviceBuilder(provider) else { continue }
       do {
-        let response = try await service.request(input: input)
+        let response: String
+        if let onPartialResponse {
+          response = try await service.request(
+            input: input,
+            onPartialResponse: onPartialResponse
+          )
+        } else {
+          response = try await service.request(input: input)
+        }
+        let trimmedResponse = response
           .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !response.isEmpty {
-          return response
+        if !trimmedResponse.isEmpty {
+          return trimmedResponse
         }
         failures.append(.provider(provider: provider, kind: .emptyResponse))
       } catch let error as AIServiceError {
