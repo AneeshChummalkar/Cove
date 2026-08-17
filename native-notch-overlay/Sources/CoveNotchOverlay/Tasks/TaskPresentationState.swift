@@ -1,6 +1,7 @@
 enum TaskPresentationState: Equatable {
   case idle
   case thinking
+  case confirmation(ConfirmationRequest)
   case executing(String)
   case success(String)
   case failure(String)
@@ -9,6 +10,8 @@ enum TaskPresentationState: Equatable {
     switch self {
     case .idle:
       return nil
+    case .confirmation(let request):
+      return request.title
     case .thinking:
       return "Thinking..."
     case .executing(let message), .success(let message), .failure(let message):
@@ -19,6 +22,8 @@ enum TaskPresentationState: Equatable {
   var content: TaskPresentationContent? {
     switch self {
     case .idle:
+      return nil
+    case .confirmation:
       return nil
     case .thinking:
       return TaskPresentationContent(indicator: nil, message: "Thinking...")

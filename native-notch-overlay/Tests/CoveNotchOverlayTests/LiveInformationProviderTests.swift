@@ -123,7 +123,9 @@ final class LiveInformationProviderTests: XCTestCase {
       resolution: .instrument(.bitcoin), targetCurrency: .inr
     ))).get()
 
-    XCTAssertEqual(result.responseText, "BTC: ₹4,995,000.00 · ExchangeRate-API.com daily FX")
+    XCTAssertEqual(result.responseText, "BTC: ₹4,995,000.00")
+    XCTAssertFalse(result.responseText.contains("Test Market"))
+    XCTAssertFalse(result.responseText.contains("ExchangeRate-API"))
     XCTAssertEqual(result.sources, ["Test Market", "ExchangeRate-API"])
     let instruments = await market.recordedInstruments()
     let pairs = await currency.recordedPairs()
@@ -143,7 +145,7 @@ final class LiveInformationProviderTests: XCTestCase {
     ))).get()
     XCTAssertEqual(
       result.responseText,
-      "Gold: ₹166,000.00 / troy oz · ExchangeRate-API.com daily FX"
+      "Gold: ₹166,000.00 / troy oz"
     )
   }
 
@@ -192,22 +194,31 @@ final class LiveInformationProviderTests: XCTestCase {
     XCTAssertEqual(captured?.url?.absoluteString, "https://api.gold-api.com/price/BTC")
     XCTAssertNil(captured?.httpBody)
     XCTAssertFalse(logs.joined().contains(secret))
-    XCTAssertEqual(logs, ["Executing LiveInformation(market(BTC,USD))"])
+    XCTAssertEqual(logs.count, 1)
+    XCTAssertTrue(logs[0].hasPrefix(
+      "[Diagnostics] tool=liveInformation.market(BTC,USD) toolLatencyMs="
+    ))
   }
 
   func testLiveMarketProviderWhenEnabled() async throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["COVE_RUN_LIVE_INFORMATION_TEST"] == "1")
     let service = DefaultLiveInformationProvider()
-    let cases: [(String, Int)] = [
-      ("Bitcoin price", 1), ("Ethereum price", 1), ("Gold price", 1),
-      ("Bitcoin price in INR", 2), ("Gold price in GBP", 2)
+    let cases: [(String, Int, String)] = [
+      ("Bitcoin price", 1, "BTC: $"),
+      ("Ethereum price", 1, "ETH: $"),
+      ("Gold price", 1, "Gold: $"),
+      ("BTC in INR", 2, "BTC: ₹"),
+      ("Gold price in GBP", 2, "Gold: £")
     ]
-    for (prompt, expectedSourceCount) in cases {
+    for (prompt, expectedSourceCount, expectedPrefix) in cases {
       guard case .task(.liveInformation(let request)) = IntentRouter().route(prompt) else {
         return XCTFail("Expected live task for \(prompt)")
       }
       let result = try await service.fetch(request).get()
-      XCTAssertFalse(result.responseText.isEmpty)
+      XCTAssertTrue(result.responseText.hasPrefix(expectedPrefix), result.responseText)
+      XCTAssertFalse(result.responseText.contains("daily FX"), result.responseText)
+      XCTAssertFalse(result.responseText.contains("Gold API"), result.responseText)
+      XCTAssertFalse(result.responseText.contains("ExchangeRate-API"), result.responseText)
       XCTAssertEqual(result.sources.count, expectedSourceCount)
       XCTAssertEqual(result.sources.first, "Gold API")
     }

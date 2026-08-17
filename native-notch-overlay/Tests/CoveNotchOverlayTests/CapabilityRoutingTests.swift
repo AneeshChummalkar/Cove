@@ -9,6 +9,7 @@ final class CapabilityRoutingTests: XCTestCase {
     let cases = [
       ("2 + 1", "3"),
       ("17 * 24", "408"),
+      ("37% of 250", "92.5"),
       ("144 / 12", "12"),
       ("What is 2^10?", "1024"),
       ("Calculate 37% of 250", "92.5")
@@ -38,7 +39,7 @@ final class CapabilityRoutingTests: XCTestCase {
     XCTAssertEqual(router.route("Open Calculator"), .task(.openApp("Calculator")))
   }
 
-  func testApplicationMatrixPreservesActionVerbThroughExecutorResult() async {
+  func testApplicationMatrixPreservesActionVerbAndRequiresQuitConfirmation() async {
     let routingCases: [(String, TaskType)] = [
       ("Open Spotify", .openApp("Spotify")),
       ("Launch Spotify", .openApp("Spotify")),
@@ -66,9 +67,12 @@ final class CapabilityRoutingTests: XCTestCase {
     let openResult = await executor.execute(.openApp("Spotify"))
     let quitResult = await executor.execute(.quitApp("Spotify"))
     XCTAssertEqual(openResult, .status("Spotify Opened"))
-    XCTAssertEqual(quitResult, .status("Spotify Quit"))
+    XCTAssertEqual(
+      quitResult,
+      .error("Confirmation is required before this action can run.")
+    )
     XCTAssertEqual(opened, ["Spotify"])
-    XCTAssertEqual(quit, ["Spotify"])
+    XCTAssertEqual(quit, [])
   }
 
   func testLiveInformationMatrixUsesTypedCapability() {
@@ -166,13 +170,57 @@ final class CapabilityRoutingTests: XCTestCase {
     XCTAssertNotEqual(router.classifyCapability(for: input), .macAction(.openApp("Bitcoin")))
   }
 
+  func testUnsupportedCurrentEquityRequestNeverFallsThroughToConversation() async {
+    let prompt = "What is Apple's stock price right now?"
+    guard case .task(.liveInformation(let request)) = router.route(prompt) else {
+      return XCTFail("Current equity request must stay in the authoritative live-data path")
+    }
+    XCTAssertNotEqual(router.route(prompt), .conversation)
+
+    let result = await TaskExecutor(log: { _ in }).execute(.liveInformation(request))
+    XCTAssertEqual(result, .error("I don't have live data for that asset yet."))
+  }
+
   func testConversationMatrixRemainsConversation() {
     for input in [
       "Hi", "Who are you?", "Explain recursion.", "Explain black holes.",
-      "What is Bitcoin?", "What is USD?", "Bitcoin"
+      "Why is the sky blue?", "What is Bitcoin?", "What is USD?", "Bitcoin"
     ] {
       XCTAssertEqual(router.classifyCapability(for: input), .conversation, input)
       XCTAssertEqual(router.route(input), .conversation, input)
+    }
+  }
+
+  func testEvaluationMarketWeatherAndMacMatrixUsesAuthoritativeCapabilities() {
+    let cases: [(String, CoveIntent)] = [
+      ("BTC price", .task(.liveInformation(.market(.init(
+        resolution: .instrument(.bitcoin), targetCurrency: .usd
+      ))))),
+      ("BTC in INR", .task(.liveInformation(.market(.init(
+        resolution: .instrument(.bitcoin), targetCurrency: .inr
+      ))))),
+      ("gold in INR", .task(.liveInformation(.market(.init(
+        resolution: .instrument(.gold), targetCurrency: .inr
+      ))))),
+      ("ETH in USD", .task(.liveInformation(.market(.init(
+        resolution: .instrument(.ethereum), targetCurrency: .usd
+      ))))),
+      ("weather in Hyderabad", .task(.liveInformation(.weather(.init(
+        location: "Hyderabad", period: .current, metric: .summary
+      ))))),
+      ("weather tomorrow in Hyderabad", .task(.liveInformation(.weather(.init(
+        location: "Hyderabad", period: .tomorrow, metric: .summary
+      ))))),
+      ("will it rain in Hyderabad?", .task(.liveInformation(.weather(.init(
+        location: "Hyderabad", period: .current, metric: .precipitation
+      ))))),
+      ("Open Safari", .task(.openApp("Safari"))),
+      ("Quit Spotify", .task(.quitApp("Spotify"))),
+      ("Increase brightness", .task(.systemControl(.brightness(.increase))))
+    ]
+
+    for (prompt, expected) in cases {
+      XCTAssertEqual(router.route(prompt), expected, prompt)
     }
   }
 
@@ -239,10 +287,14 @@ final class CapabilityRoutingTests: XCTestCase {
     )
 
     presentation.present(.quitApp("Spotify"))
-    try? await Task.sleep(nanoseconds: 10_000_000)
+    guard case .confirmation(let request) = presentation.state else {
+      return XCTFail("Quit should wait for Cove confirmation")
+    }
+    XCTAssertEqual(request.title, "Quit Spotify?")
 
+    presentation.confirmPendingAction()
+    try? await Task.sleep(nanoseconds: 10_000_000)
     XCTAssertEqual(presentation.state, .executing("Quitting Spotify..."))
-    XCTAssertNotEqual(presentation.state, .executing("Opening Spotify..."))
   }
 }
 

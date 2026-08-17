@@ -249,7 +249,9 @@ final class AIProviderTests: XCTestCase {
     XCTAssertTrue(logs.contains { $0.contains("Selected API model: gemini-3.1-pro-preview") })
     XCTAssertTrue(logs.contains { $0.contains("Outgoing endpoint:") })
     XCTAssertTrue(logs.contains { $0.contains("HTTP status: 200") })
-    XCTAssertTrue(logs.contains { $0.contains("Raw response body:") && $0.contains("OK") })
+    XCTAssertFalse(logs.contains { $0.contains("Raw response") })
+    XCTAssertFalse(logs.contains { $0.contains("Reply with OK") })
+    XCTAssertFalse(logs.contains { $0.contains("\"text\":\"OK\"") })
     XCTAssertFalse(logs.contains { $0.contains("gemini-key") })
   }
 
@@ -470,6 +472,14 @@ final class AIProviderTests: XCTestCase {
     XCTAssertTrue(AIRequestStyle.notchInstructions.contains("one to three short"))
     XCTAssertTrue(AIRequestStyle.notchInstructions.contains("actionable"))
     XCTAssertTrue(AIRequestStyle.notchInstructions.contains("summary first"))
+  }
+
+  func testAssistantInstructionsKeepTheUserInControlAndForbidFalseLiveClaims() {
+    let instructions = AIRequestStyle.notchInstructions
+    XCTAssertTrue(instructions.contains("Work as a co-pilot"))
+    XCTAssertTrue(instructions.contains("user remains the final decision-maker"))
+    XCTAssertTrue(instructions.contains("Never fabricate live data"))
+    XCTAssertTrue(instructions.contains("Never claim a Mac action succeeded"))
   }
 
   func testCoveLocalIdentityInstructionCoversRequiredQuestions() {

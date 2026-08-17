@@ -257,6 +257,50 @@ final class TaskPresentationTests: XCTestCase {
   }
 
   @MainActor
+  func testAuthoritativeWeatherResultCannotReceiveAppendedModelProse() async {
+    var conversationRequests: [String] = []
+    let conversation = ConversationViewModel(
+      request: {
+        conversationRequests.append($0)
+        return "Unrelated generated sentence."
+      }
+    )
+    let expected = "Hyderabad: 78°F, Cloudy, H:86° L:74°"
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(
+        log: { _ in },
+        liveInformationProvider: PresentationLiveProvider(
+          result: .success(.init(
+            responseText: expected,
+            sources: ["Open-Meteo"],
+            timestamp: Date()
+          ))
+        )
+      ),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
+      minimumExecutionDurationNanoseconds: 1_000_000,
+      informationalResultDisplayDurationNanoseconds: 100_000_000
+    )
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation,
+      isCoveLocalSelected: { true }
+    )
+
+    XCTAssertEqual(
+      coordinator.submit("What's the weather in Hyderabad?"),
+      .task(.liveInformation(.weather(.init(
+        location: "Hyderabad", period: .current, metric: .summary
+      ))))
+    )
+    try? await Task.sleep(nanoseconds: 15_000_000)
+
+    XCTAssertEqual(presentation.state, .success(expected))
+    XCTAssertEqual(conversation.state, .idle)
+    XCTAssertEqual(conversationRequests, [])
+  }
+
+  @MainActor
   func testActionTimingDoesNotUseInformationalDwell() async {
     let presentation = TaskPresentationViewModel(
       executor: TaskExecutor(

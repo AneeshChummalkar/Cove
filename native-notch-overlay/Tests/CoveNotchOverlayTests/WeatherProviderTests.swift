@@ -97,7 +97,8 @@ final class WeatherProviderTests: XCTestCase {
     XCTAssertEqual(result.apparentTemperatureCelsius, 31.7)
     XCTAssertEqual(result.humidityPercent, 55)
     XCTAssertEqual(result.weatherCode, 3)
-    XCTAssertEqual(result.responseText, "Hyderabad: 30°C, overcast · Open-Meteo.com")
+    XCTAssertEqual(result.responseText, "Hyderabad: 30°C, overcast")
+    XCTAssertFalse(result.responseText.contains("Open-Meteo"))
   }
 
   func testHourlyRainAndDailyForecastPeriods() async throws {
@@ -109,7 +110,7 @@ final class WeatherProviderTests: XCTestCase {
       at: Self.hyderabad
     ).get()
     XCTAssertEqual(result.precipitationProbabilityPercent, 70)
-    XCTAssertEqual(result.responseText, "Hyderabad: rain 70% at 6 PM · Open-Meteo.com")
+    XCTAssertEqual(result.responseText, "Hyderabad: rain 70% at 6 PM")
 
     provider = weatherProvider { request in Self.response(request, json: Self.dailyWeatherJSON) }
     result = try await provider.forecast(
@@ -198,14 +199,17 @@ final class WeatherProviderTests: XCTestCase {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["COVE_RUN_LIVE_INFORMATION_TEST"] == "1")
     let service = DefaultLiveInformationProvider()
     for prompt in [
-      "What's the weather in Hyderabad?", "Weather in London tomorrow.",
+      "What's the weather in Boston?", "What's the weather in Hyderabad?",
+      "Weather in London tomorrow.",
       "Temperature in New York.", "Weather this weekend in Mumbai."
     ] {
       guard case .task(.liveInformation(let request)) = IntentRouter().route(prompt) else {
         return XCTFail("Expected weather request for \(prompt)")
       }
       let result = try await service.fetch(request).get()
-      XCTAssertTrue(result.responseText.contains("Open-Meteo.com"), result.responseText)
+      XCTAssertFalse(result.responseText.contains("Open-Meteo"), result.responseText)
+      XCTAssertFalse(result.responseText.contains("api.open-meteo.com"), result.responseText)
+      XCTAssertEqual(result.sources.count, 2)
     }
   }
 

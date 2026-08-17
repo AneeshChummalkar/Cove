@@ -18,10 +18,31 @@ enum TaskType: Equatable {
   case calculation(String)
   case openApp(String)
   case quitApp(String)
+  case restartCove
+  case restartMac
+  case shutdownMac
+  case sleepMac
+  case logOutMac
+  case lockMac
+  case clarification(ActionClarification)
   case fileOperation(FileOperation)
   case confirmFileOperation
   case systemControl(SystemControlCommand)
   case liveInformation(LiveInformationRequest)
+}
+
+enum ActionClarification: Equatable {
+  case restartTarget
+  case closeTarget
+
+  var question: String {
+    switch self {
+    case .restartTarget:
+      return "Restart Cove or restart your Mac?"
+    case .closeTarget:
+      return "Close the current window or quit Cove?"
+    }
+  }
 }
 
 enum SystemControlCommand: Equatable {
@@ -140,9 +161,9 @@ struct IntentRouter {
         with: "\n",
         options: [.regularExpression, .caseInsensitive]
       )
-    let targets = targetsInput
+    let taskTargets = targetsInput
       .components(separatedBy: "\n")
-      .map { target in
+      .compactMap { target -> TaskType? in
         var target = target.trimmingCharacters(in: .whitespacesAndNewlines)
         var targetAction = action
         for prefix in ApplicationCommand.prefixes where target.lowercased().hasPrefix(prefix) {
@@ -151,13 +172,16 @@ struct IntentRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
           break
         }
-        return (action: targetAction, name: target)
+
+        guard !target.isEmpty else { return nil }
+        if let lifecycleTask = lifecycleTask(in: normalizedCommand(target)) {
+          return lifecycleTask
+        }
+        return targetAction.task(for: applicationName(from: target))
       }
 
-    guard targets.count > 1, targets.allSatisfy({ !$0.name.isEmpty }) else { return nil }
-    return .tasks(targets.map {
-      $0.action.task(for: applicationName(from: $0.name))
-    })
+    guard taskTargets.count > 1 else { return nil }
+    return .tasks(taskTargets)
   }
 
   private func commandPrefix(in input: String) -> String? {
@@ -172,7 +196,11 @@ struct IntentRouter {
 
   private func routeSingleCommand(_ input: String) -> CoveIntent {
     let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    let normalizedInput = trimmedInput.lowercased()
+    let normalizedInput = normalizedCommand(trimmedInput)
+
+    if let lifecycleTask = lifecycleTask(in: normalizedInput) {
+      return .task(lifecycleTask)
+    }
 
     if let systemControl = systemControlCommand(in: normalizedInput) {
       return .task(.systemControl(systemControl))
@@ -208,6 +236,41 @@ struct IntentRouter {
     }
 
     return .conversation
+  }
+
+  private func lifecycleTask(in input: String) -> TaskType? {
+    switch input {
+    case "restart":
+      return .clarification(.restartTarget)
+    case "close":
+      return .clarification(.closeTarget)
+    case "restart cove":
+      return .restartCove
+    case "restart my mac", "restart the mac", "restart mac",
+         "restart computer", "restart the computer", "restart my computer":
+      return .restartMac
+    case "shutdown", "shut down", "shutdown my mac", "shut down my mac",
+         "shutdown the mac", "shut down the mac", "turn off my mac",
+         "turn off the mac", "turn off my computer", "turn off the computer":
+      return .shutdownMac
+    case "put my mac to sleep", "put the mac to sleep", "sleep my mac",
+         "sleep the mac", "sleep computer", "sleep the computer":
+      return .sleepMac
+    case "log out", "log me out", "log out of my mac", "log out of the mac", "sign out":
+      return .logOutMac
+    case "lock my mac", "lock the mac", "lock mac", "lock my computer",
+         "lock the computer", "lock computer":
+      return .lockMac
+    default:
+      return nil
+    }
+  }
+
+  private func normalizedCommand(_ input: String) -> String {
+    input
+      .lowercased()
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+      .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
   }
 
   private func applicationTask(in input: String) -> TaskType? {
@@ -315,8 +378,15 @@ struct IntentRouter {
 
   @discardableResult
   func routeAndLog(_ input: String) -> CoveIntent {
+    let startedAt = DispatchTime.now().uptimeNanoseconds
     let intent = route(input)
-    print("[IntentRouter] Detected intent: \(intent.logDescription)")
+    let elapsed = DispatchTime.now().uptimeNanoseconds - startedAt
+    print(String(
+      format: "[Diagnostics] capability=%@ deterministicBypass=%@ routingLatencyMs=%.2f",
+      intent.logDescription,
+      intent == .conversation ? "false" : "true",
+      Double(elapsed) / 1_000_000
+    ))
     return intent
   }
 }
@@ -338,18 +408,32 @@ private extension CoveIntent {
 private extension TaskType {
   var logDescription: String {
     switch self {
-    case .calculation(let expression):
-      return "calculation(\(expression))"
-    case .openApp(let appName):
-      return "openApp(\(appName))"
-    case .quitApp(let appName):
-      return "quitApp(\(appName))"
-    case .fileOperation(let operation):
-      return "fileOperation(\(operation))"
+    case .calculation:
+      return "calculation"
+    case .openApp:
+      return "openApplication"
+    case .quitApp:
+      return "quitApplication"
+    case .restartCove:
+      return "restartCove"
+    case .restartMac:
+      return "restartMac"
+    case .shutdownMac:
+      return "shutdownMac"
+    case .sleepMac:
+      return "sleepMac"
+    case .logOutMac:
+      return "logOutMac"
+    case .lockMac:
+      return "lockMac"
+    case .clarification:
+      return "clarification"
+    case .fileOperation:
+      return "fileOperation"
     case .confirmFileOperation:
       return "confirmFileOperation"
-    case .systemControl(let command):
-      return "systemControl(\(command))"
+    case .systemControl:
+      return "systemControl"
     case .liveInformation(let request):
       return "liveInformation(\(request.logDescription))"
     }

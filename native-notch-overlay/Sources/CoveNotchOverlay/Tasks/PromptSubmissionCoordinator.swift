@@ -1,3 +1,5 @@
+import Foundation
+
 @MainActor
 final class PromptSubmissionCoordinator {
   typealias IsCoveLocalSelected = () -> Bool
@@ -9,8 +11,12 @@ final class PromptSubmissionCoordinator {
   private let taskPresentationViewModel: TaskPresentationViewModel
   private let localActionPlanner: any LocalActionPlanning
   private let localActionConverter: StructuredLocalActionConverter
+  private let liveInformationFollowUpResolver: LiveInformationFollowUpResolver
   private let isCoveLocalSelected: IsCoveLocalSelected
+  private let diagnosticsLog: (String) -> Void
   private var planningTask: Task<Void, Never>?
+  private var pendingClarification: ActionClarification?
+  private var lastLiveInformationRequest: LiveInformationRequest?
 
   init(
     intentRouter: IntentRouter = IntentRouter(),
@@ -18,6 +24,8 @@ final class PromptSubmissionCoordinator {
     taskPresentationViewModel: TaskPresentationViewModel,
     localActionPlanner: any LocalActionPlanning = CoveLocalActionPlanner(),
     localActionConverter: StructuredLocalActionConverter = StructuredLocalActionConverter(),
+    liveInformationFollowUpResolver: LiveInformationFollowUpResolver = LiveInformationFollowUpResolver(),
+    diagnosticsLog: @escaping (String) -> Void = { print($0) },
     isCoveLocalSelected: @escaping IsCoveLocalSelected = {
       SettingsStore.shared.aiProvider == .coveLocal
     }
@@ -27,6 +35,8 @@ final class PromptSubmissionCoordinator {
     self.taskPresentationViewModel = taskPresentationViewModel
     self.localActionPlanner = localActionPlanner
     self.localActionConverter = localActionConverter
+    self.liveInformationFollowUpResolver = liveInformationFollowUpResolver
+    self.diagnosticsLog = diagnosticsLog
     self.isCoveLocalSelected = isCoveLocalSelected
   }
 
@@ -38,7 +48,20 @@ final class PromptSubmissionCoordinator {
   func submit(_ input: String) -> CoveIntent {
     planningTask?.cancel()
     planningTask = nil
-    let intent = intentRouter.routeAndLog(input)
+    let intent = resolvedClarification(for: input)
+      ?? resolvedLiveInformationFollowUp(for: input)
+      ?? intentRouter.routeAndLog(input)
+
+    if case .task(.clarification(let clarification)) = intent {
+      pendingClarification = clarification
+    } else if intent != .conversation {
+      pendingClarification = nil
+    }
+
+    if case .task(.liveInformation(let request)) = intent,
+       !request.isClarification {
+      lastLiveInformationRequest = request
+    }
 
     switch intent {
     case .task(let task):
@@ -56,12 +79,53 @@ final class PromptSubmissionCoordinator {
     return intent
   }
 
+  private func resolvedLiveInformationFollowUp(for input: String) -> CoveIntent? {
+    liveInformationFollowUpResolver.resolve(
+      input,
+      previous: lastLiveInformationRequest
+    ).map { .task(.liveInformation($0)) }
+  }
+
+  private func resolvedClarification(for input: String) -> CoveIntent? {
+    guard let pendingClarification else { return nil }
+    let answer = input
+      .lowercased()
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+
+    switch pendingClarification {
+    case .restartTarget:
+      if ["cove", "restart cove"].contains(answer) {
+        return .task(.restartCove)
+      }
+      if ["mac", "my mac", "the mac", "computer", "my computer",
+          "restart mac", "restart my mac"].contains(answer) {
+        return .task(.restartMac)
+      }
+    case .closeTarget:
+      if ["cove", "quit cove", "close cove"].contains(answer) {
+        return .task(.quitApp("Cove"))
+      }
+    }
+
+    return nil
+  }
+
   private func planLocalRequest(_ input: String) {
     conversationViewModel.beginThinking()
     planningTask = Task { @MainActor [weak self] in
       guard let self else { return }
+      let planningStartedAt = DispatchTime.now().uptimeNanoseconds
       do {
-        switch try await localActionPlanner.plan(input: input) {
+        let plan = try await localActionPlanner.plan(input: input)
+        let planningElapsed = DispatchTime.now().uptimeNanoseconds - planningStartedAt
+        let planningMilliseconds = Double(planningElapsed) / 1_000_000
+        diagnosticsLog(String(
+          format: "[Diagnostics] model=%@ capability=localPlanning modelLatencyMs=%.2f totalLatencyMs=%.2f",
+          CoveLocalModelRegistry.appleSystemModel.id,
+          planningMilliseconds,
+          planningMilliseconds
+        ))
+        switch plan {
         case .conversation:
           guard !Task.isCancelled else { return }
           conversationViewModel.sendMessage(input)
@@ -89,5 +153,12 @@ final class PromptSubmissionCoordinator {
       }
       planningTask = nil
     }
+  }
+}
+
+private extension LiveInformationRequest {
+  var isClarification: Bool {
+    if case .currencyClarification = self { return true }
+    return false
   }
 }

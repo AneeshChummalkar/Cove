@@ -109,6 +109,19 @@ struct CurrencyExchangeRequest: Equatable, Sendable {
   let base: CurrencyCode
   let quote: CurrencyCode
   let amount: Decimal?
+  let baseDisplay: CurrencyDisplayPreference
+
+  init(
+    base: CurrencyCode,
+    quote: CurrencyCode,
+    amount: Decimal?,
+    baseDisplay: CurrencyDisplayPreference = .code
+  ) {
+    self.base = base
+    self.quote = quote
+    self.amount = amount
+    self.baseDisplay = baseDisplay
+  }
 }
 
 enum WeatherMetric: String, Equatable, Sendable { case summary, precipitation, temperature, wind }
@@ -128,8 +141,10 @@ struct WeatherRequest: Equatable, Sendable {
 }
 
 enum LiveInformationRequest: Equatable, Sendable {
+  case time(TimeInformationRequest)
   case market(MarketDataRequest)
   case currencyExchange(CurrencyExchangeRequest)
+  case currencyClarification(String)
   case weather(WeatherRequest)
   case sportsScore
   case news
@@ -137,6 +152,13 @@ enum LiveInformationRequest: Equatable, Sendable {
 
   var logDescription: String {
     switch self {
+    case .time(let request):
+      switch request.resolution {
+      case .local: return "time(local)"
+      case .timeZone: return "time(namedZone)"
+      case .comparison: return "time(comparison)"
+      case .unresolved: return "time(unresolved)"
+      }
     case .market(let request):
       guard case .instrument(let instrument) = request.resolution else {
         return "market(unresolved)"
@@ -144,6 +166,8 @@ enum LiveInformationRequest: Equatable, Sendable {
       return "market(\(instrument.rawValue),\(request.targetCurrency.rawValue))"
     case .currencyExchange(let request):
       return "currencyExchange(\(request.base.rawValue),\(request.quote.rawValue))"
+    case .currencyClarification:
+      return "currencyClarification"
     case .weather(let request):
       return "weather(locationProvided:\(request.location != nil),\(request.metric.rawValue))"
     case .sportsScore: return "sportsScore"
@@ -154,11 +178,21 @@ enum LiveInformationRequest: Equatable, Sendable {
 }
 
 struct LiveInformationClassifier {
+  private let currencyNormalizer = CurrencyNormalizer()
+  private let timeClassifier = TimeRequestClassifier()
+
   func classify(_ input: String) -> LiveInformationRequest? {
-    let normalized = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalized = trimmed.lowercased()
     guard !normalized.isEmpty else { return nil }
 
-    if let exchange = currencyExchangeRequest(in: normalized) { return .currencyExchange(exchange) }
+    if let time = timeClassifier.classify(trimmed) { return .time(time) }
+    if let currency = currencyNormalizer.exchangeRequest(in: trimmed) {
+      switch currency {
+      case .exchange(let exchange): return .currencyExchange(exchange)
+      case .clarification(let question): return .currencyClarification(question)
+      }
+    }
     if let weather = weatherRequest(in: normalized) { return .weather(weather) }
     if let market = marketRequest(in: normalized) { return .market(market) }
 
@@ -189,7 +223,7 @@ struct LiveInformationClassifier {
     ) != nil
     guard priceCue else { return nil }
 
-    let target = currencies(in: input).last ?? .usd
+    let target = currencyNormalizer.codes(in: input).last ?? .usd
     if containsAny(["apple price", "price of apple"], in: input),
        !containsAny(["stock", "share", "aapl"], in: input) {
       return MarketDataRequest(resolution: .ambiguousApple, targetCurrency: target)
@@ -221,42 +255,6 @@ struct LiveInformationClassifier {
       (["wti", "crude oil", "oil price"], .wtiCrudeOil)
     ]
     return candidates.first(where: { containsAny($0.0, in: input) })?.1
-  }
-
-  private func currencyExchangeRequest(in input: String) -> CurrencyExchangeRequest? {
-    guard input.range(of: #"\b(to|in|into)\b"#, options: .regularExpression) != nil else {
-      return nil
-    }
-    let found = currencies(in: input)
-    guard found.count == 2 else { return nil }
-    let amount = firstNumber(in: input).flatMap { Decimal(string: $0) }
-    return CurrencyExchangeRequest(base: found[0], quote: found[1], amount: amount)
-  }
-
-  private func currencies(in input: String) -> [CurrencyCode] {
-    var matches: [(Range<String.Index>, CurrencyCode)] = []
-    let aliases: [(String, CurrencyCode)] = [
-      (#"\bus\s+dollars?\b|\busd\b|\bdollars?\b"#, .usd),
-      (#"\bindian\s+rupees?\b|\binr\b|\brupees?\b|₹"#, .inr),
-      (#"\bbritish\s+pounds?\b|\bgbp\b|\bpounds?\b|£"#, .gbp),
-      (#"\beuros?\b|\beur\b|€"#, .eur),
-      (#"\bjapanese\s+yen\b|\bjpy\b|\byen\b"#, .jpy)
-    ]
-    for (pattern, currency) in aliases {
-      if let range = input.range(of: pattern, options: .regularExpression) {
-        matches.append((range, currency))
-      }
-    }
-    var searchRange = input.startIndex..<input.endIndex
-    while let range = input.range(
-      of: #"\b[a-z]{3}\b"#, options: .regularExpression, range: searchRange
-    ) {
-      if let code = CurrencyCode(rawValue: String(input[range])) { matches.append((range, code)) }
-      searchRange = range.upperBound..<input.endIndex
-    }
-    return matches.sorted { $0.0.lowerBound < $1.0.lowerBound }.reduce(into: []) { result, item in
-      if result.last != item.1 { result.append(item.1) }
-    }
   }
 
   private func weatherRequest(in input: String) -> WeatherRequest? {
@@ -313,12 +311,6 @@ struct LiveInformationClassifier {
     if text.contains("pm"), hour < 12 { hour += 12 }
     if text.contains("am"), hour == 12 { hour = 0 }
     return hour
-  }
-
-  private func firstNumber(in input: String) -> String? {
-    guard let range = input.range(of: #"(?<![a-z])\d+(?:\.\d+)?"#, options: .regularExpression)
-    else { return nil }
-    return String(input[range])
   }
 
   private func containsAny(_ terms: [String], in input: String) -> Bool {

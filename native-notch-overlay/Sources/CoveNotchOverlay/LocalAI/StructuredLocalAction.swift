@@ -3,6 +3,12 @@ import Foundation
 enum LocalToolName: String, CaseIterable, Codable, Sendable {
   case openApplication
   case quitApplication
+  case restartCove
+  case restartMac
+  case shutdownMac
+  case sleepMac
+  case logOutMac
+  case lockMac
   case createFolder
   case createFile
   case renameItem
@@ -109,6 +115,18 @@ struct StructuredLocalActionConverter {
       return .openApp(try required(request.target, for: request.tool, named: "target"))
     case .quitApplication:
       return .quitApp(try required(request.target, for: request.tool, named: "target"))
+    case .restartCove:
+      return .restartCove
+    case .restartMac:
+      return .restartMac
+    case .shutdownMac:
+      return .shutdownMac
+    case .sleepMac:
+      return .sleepMac
+    case .logOutMac:
+      return .logOutMac
+    case .lockMac:
+      return .lockMac
     case .createFolder:
       return .fileOperation(
         .createFolder(try required(request.target, for: request.tool, named: "target"))

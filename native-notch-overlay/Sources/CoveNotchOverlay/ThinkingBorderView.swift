@@ -8,6 +8,8 @@ enum ThinkingBorderTone: Equatable {
   case yellow
   case red
 
+  var usesFourColorIdentity: Bool { self == .idle }
+
   var color: NSColor {
     switch self {
     case .idle:
@@ -24,14 +26,31 @@ enum ThinkingBorderTone: Equatable {
   }
 }
 
+enum ThinkingBorderRenderMode: Equatable {
+  case hidden
+  case orbitingFourColorIdentity
+  case solid(ThinkingBorderTone)
+}
+
 final class ThinkingBorderView: NSView {
+  private static let segmentCount = 32
   private let bloomContainerLayer = CALayer()
-  private let bloomLayer = CAGradientLayer()
-  private let bloomMaskLayer = CAShapeLayer()
+  private var bloomSegmentLayers: [CAShapeLayer] = []
   private let highlightContainerLayer = CALayer()
-  private let highlightLayer = CAGradientLayer()
-  private let highlightMaskLayer = CAShapeLayer()
+  private var highlightSegmentLayers: [CAShapeLayer] = []
   private var tone: ThinkingBorderTone?
+  private var bloomPerimeter: CGFloat = 0
+  private var highlightPerimeter: CGFloat = 0
+  private var orbitEpoch: CFTimeInterval?
+  private(set) var renderMode: ThinkingBorderRenderMode = .hidden
+  private(set) var renderedHighlightColors: [NSColor] = []
+
+  var hasActiveOrbitAnimation: Bool {
+    let segmentLayers = bloomSegmentLayers + highlightSegmentLayers
+    return !segmentLayers.isEmpty && segmentLayers.allSatisfy {
+      $0.animation(forKey: "thinkingBorderOrbit") != nil
+    }
+  }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -58,12 +77,26 @@ final class ThinkingBorderView: NSView {
   }
 
   func setTone(_ nextTone: ThinkingBorderTone?) {
-    guard tone != nextTone else { return }
+    guard tone != nextTone else {
+      if nextTone == .idle {
+        startOrbitingIfNeeded()
+      }
+      return
+    }
     tone = nextTone
 
     if let nextTone {
       updateColors(for: nextTone)
-      startOrbitingIfNeeded()
+      if nextTone.usesFourColorIdentity {
+        renderMode = .orbitingFourColorIdentity
+        startOrbitingIfNeeded()
+      } else {
+        renderMode = .solid(nextTone)
+        stopOrbiting()
+      }
+    } else {
+      renderMode = .hidden
+      stopOrbiting()
     }
 
     let targetOpacity: Float = nextTone == nil ? 0 : 1
@@ -82,64 +115,97 @@ final class ThinkingBorderView: NSView {
     layer?.opacity = 0
     layer?.masksToBounds = true
 
-    configureContainer(bloomContainerLayer, mask: bloomMaskLayer)
-    configureGradient(bloomLayer)
+    configureContainer(bloomContainerLayer)
     bloomContainerLayer.opacity = 0.42
     bloomContainerLayer.shadowOpacity = 0.55
     bloomContainerLayer.shadowRadius = 4
     bloomContainerLayer.shadowOffset = .zero
-    bloomContainerLayer.addSublayer(bloomLayer)
+    bloomSegmentLayers = makeSegmentLayers(in: bloomContainerLayer)
 
-    configureContainer(highlightContainerLayer, mask: highlightMaskLayer)
-    configureGradient(highlightLayer)
+    configureContainer(highlightContainerLayer)
     highlightContainerLayer.opacity = 0.96
-    highlightContainerLayer.addSublayer(highlightLayer)
+    highlightSegmentLayers = makeSegmentLayers(in: highlightContainerLayer)
 
     layer?.addSublayer(bloomContainerLayer)
     layer?.addSublayer(highlightContainerLayer)
   }
 
-  private func configureContainer(_ container: CALayer, mask: CAShapeLayer) {
-    container.mask = mask
+  private func configureContainer(_ container: CALayer) {
     container.masksToBounds = false
   }
 
-  private func configureGradient(_ gradient: CAGradientLayer) {
-    gradient.type = .conic
-    gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
-    gradient.endPoint = CGPoint(x: 0.5, y: 0)
-    gradient.locations = [0, 0.50, 0.72, 0.86, 1]
+  private func makeSegmentLayers(in container: CALayer) -> [CAShapeLayer] {
+    (0..<Self.segmentCount).map { _ in
+      let segment = CAShapeLayer()
+      segment.fillColor = NSColor.clear.cgColor
+      segment.lineCap = .butt
+      segment.lineJoin = .round
+      container.addSublayer(segment)
+      return segment
+    }
   }
 
   private func updateColors(for tone: ThinkingBorderTone) {
-    if tone == .idle {
-      let colors = [
-        ThinkingBorderTone.blue.color.withAlphaComponent(0.42).cgColor,
-        ThinkingBorderTone.green.color.withAlphaComponent(0.36).cgColor,
-        ThinkingBorderTone.yellow.color.withAlphaComponent(0.34).cgColor,
-        ThinkingBorderTone.red.color.withAlphaComponent(0.36).cgColor,
-        ThinkingBorderTone.blue.color.withAlphaComponent(0.42).cgColor
+    if tone.usesFourColorIdentity {
+      // These palettes are applied along the rounded path, rather than by angle
+      // from its center, so every color remains visible at every capsule width.
+      let bloomStops = [
+        ThinkingBorderTone.blue.color.withAlphaComponent(0.58),
+        ThinkingBorderTone.green.color.withAlphaComponent(0.44),
+        ThinkingBorderTone.yellow.color.withAlphaComponent(0.32),
+        ThinkingBorderTone.red.color.withAlphaComponent(0.44),
+        ThinkingBorderTone.blue.color.withAlphaComponent(0.58)
       ]
-      bloomLayer.colors = colors
-      bloomLayer.locations = [0, 0.25, 0.50, 0.75, 1]
+      let highlightStops = [
+        ThinkingBorderTone.blue.color.withAlphaComponent(0.98),
+        ThinkingBorderTone.green.color.withAlphaComponent(0.92),
+        ThinkingBorderTone.yellow.color.withAlphaComponent(0.78),
+        ThinkingBorderTone.red.color.withAlphaComponent(0.92),
+        ThinkingBorderTone.blue.color.withAlphaComponent(0.98)
+      ]
+      let bloomColors = interpolatedPalette(stops: bloomStops)
+      let highlightColors = interpolatedPalette(stops: highlightStops)
+
+      renderedHighlightColors = highlightColors
       bloomContainerLayer.shadowColor = NSColor.white.withAlphaComponent(0.28).cgColor
-      highlightLayer.colors = colors
-      highlightLayer.locations = [0, 0.25, 0.50, 0.75, 1]
+      apply(colors: bloomColors, to: bloomSegmentLayers)
+      apply(colors: highlightColors, to: highlightSegmentLayers)
       return
     }
 
     let color = tone.color
-    let clear = color.withAlphaComponent(0).cgColor
-    let soft = color.withAlphaComponent(0.12).cgColor
-    let medium = color.withAlphaComponent(0.46).cgColor
-    let bright = color.withAlphaComponent(0.96).cgColor
-    let colors = [clear, soft, medium, bright, clear]
+    let bloomColors = Array(
+      repeating: color.withAlphaComponent(0.58),
+      count: Self.segmentCount
+    )
+    let highlightColors = Array(
+      repeating: color.withAlphaComponent(0.96),
+      count: Self.segmentCount
+    )
 
-    bloomLayer.colors = colors
-    bloomLayer.locations = [0, 0.50, 0.72, 0.86, 1]
+    renderedHighlightColors = highlightColors
     bloomContainerLayer.shadowColor = color.cgColor
-    highlightLayer.colors = colors
-    highlightLayer.locations = [0, 0.50, 0.72, 0.86, 1]
+    apply(colors: bloomColors, to: bloomSegmentLayers)
+    apply(colors: highlightColors, to: highlightSegmentLayers)
+  }
+
+  private func interpolatedPalette(stops: [NSColor]) -> [NSColor] {
+    (0..<Self.segmentCount).map { index in
+      let position = CGFloat(index) / CGFloat(Self.segmentCount)
+      let scaledPosition = position * CGFloat(stops.count - 1)
+      let lowerIndex = min(Int(scaledPosition), stops.count - 2)
+      let fraction = scaledPosition - CGFloat(lowerIndex)
+      return stops[lowerIndex].blended(
+        withFraction: fraction,
+        of: stops[lowerIndex + 1]
+      ) ?? stops[lowerIndex]
+    }
+  }
+
+  private func apply(colors: [NSColor], to segmentLayers: [CAShapeLayer]) {
+    for (segmentLayer, color) in zip(segmentLayers, colors) {
+      segmentLayer.strokeColor = color.cgColor
+    }
   }
 
   private func updateLayerGeometry(notchBounds: CGRect) {
@@ -160,63 +226,148 @@ final class ThinkingBorderView: NSView {
     bloomContainerLayer.frame = presentationBounds
     highlightContainerLayer.frame = presentationBounds
 
-    let gradientSize = max(presentationBounds.width, presentationBounds.height) * 1.45
-    let gradientBounds = CGRect(
-      x: 0,
-      y: 0,
-      width: gradientSize,
-      height: gradientSize
-    )
-    let gradientPosition = CGPoint(
-      x: presentationBounds.midX,
-      y: presentationBounds.midY
-    )
-    bloomLayer.bounds = gradientBounds
-    bloomLayer.position = gradientPosition
-    highlightLayer.bounds = gradientBounds
-    highlightLayer.position = gradientPosition
-
     let bloomWidth: CGFloat = 2.8
     let highlightWidth: CGFloat = 1.05
+    let bloomRadius = max(0, cornerRadius - bloomWidth / 2)
+    let bloomRect = notchBounds.insetBy(dx: bloomWidth / 2, dy: bloomWidth / 2)
     let bloomPath = CGPath(
-      roundedRect: notchBounds.insetBy(dx: bloomWidth / 2, dy: bloomWidth / 2),
-      cornerWidth: max(0, cornerRadius - bloomWidth / 2),
-      cornerHeight: max(0, cornerRadius - bloomWidth / 2),
+      roundedRect: bloomRect,
+      cornerWidth: bloomRadius,
+      cornerHeight: bloomRadius,
       transform: nil
     )
+    let highlightRadius = max(0, cornerRadius - highlightWidth / 2)
+    let highlightRect = notchBounds.insetBy(dx: highlightWidth / 2, dy: highlightWidth / 2)
     let highlightPath = CGPath(
-      roundedRect: notchBounds.insetBy(dx: highlightWidth / 2, dy: highlightWidth / 2),
-      cornerWidth: max(0, cornerRadius - highlightWidth / 2),
-      cornerHeight: max(0, cornerRadius - highlightWidth / 2),
+      roundedRect: highlightRect,
+      cornerWidth: highlightRadius,
+      cornerHeight: highlightRadius,
       transform: nil
     )
 
-    bloomMaskLayer.frame = presentationBounds
-    bloomMaskLayer.path = bloomPath
-    bloomMaskLayer.fillColor = NSColor.clear.cgColor
-    bloomMaskLayer.strokeColor = NSColor.white.cgColor
-    bloomMaskLayer.lineJoin = .round
-    bloomMaskLayer.lineWidth = bloomWidth
+    let nextBloomPerimeter = roundedRectPerimeter(rect: bloomRect, radius: bloomRadius)
+    let nextHighlightPerimeter = roundedRectPerimeter(
+      rect: highlightRect,
+      radius: highlightRadius
+    )
+    let geometryChanged = abs(bloomPerimeter - nextBloomPerimeter) > 0.5
+      || abs(highlightPerimeter - nextHighlightPerimeter) > 0.5
+    bloomPerimeter = nextBloomPerimeter
+    highlightPerimeter = nextHighlightPerimeter
 
-    highlightMaskLayer.frame = presentationBounds
-    highlightMaskLayer.path = highlightPath
-    highlightMaskLayer.fillColor = NSColor.clear.cgColor
-    highlightMaskLayer.strokeColor = NSColor.white.cgColor
-    highlightMaskLayer.lineJoin = .round
-    highlightMaskLayer.lineWidth = highlightWidth
+    updateSegmentGeometry(
+      bloomSegmentLayers,
+      frame: presentationBounds,
+      path: bloomPath,
+      lineWidth: bloomWidth,
+      perimeter: bloomPerimeter
+    )
+    updateSegmentGeometry(
+      highlightSegmentLayers,
+      frame: presentationBounds,
+      path: highlightPath,
+      lineWidth: highlightWidth,
+      perimeter: highlightPerimeter
+    )
+
+    if geometryChanged && renderMode == .orbitingFourColorIdentity {
+      startOrbitingIfNeeded(forceRestart: true)
+    }
   }
 
-  private func startOrbitingIfNeeded() {
-    for gradientLayer in [bloomLayer, highlightLayer]
-    where gradientLayer.animation(forKey: "thinkingBorderOrbit") == nil {
-      let orbit = CABasicAnimation(keyPath: "transform.rotation.z")
-      orbit.fromValue = 0
-      orbit.toValue = CGFloat.pi * 2
+  private func roundedRectPerimeter(rect: CGRect, radius: CGFloat) -> CGFloat {
+    guard rect.width > 0, rect.height > 0 else { return 0 }
+    let constrainedRadius = min(radius, min(rect.width, rect.height) / 2)
+    return 2 * (rect.width + rect.height - 4 * constrainedRadius)
+      + 2 * .pi * constrainedRadius
+  }
+
+  private func updateSegmentGeometry(
+    _ segmentLayers: [CAShapeLayer],
+    frame: CGRect,
+    path: CGPath,
+    lineWidth: CGFloat,
+    perimeter: CGFloat
+  ) {
+    guard perimeter > 0 else { return }
+    let segmentLength = perimeter / CGFloat(Self.segmentCount)
+    let overlap = min(0.25, segmentLength / 4)
+    let gapLength = max(0.01, perimeter - segmentLength - overlap)
+
+    for (index, segmentLayer) in segmentLayers.enumerated() {
+      segmentLayer.frame = frame
+      segmentLayer.path = path
+      segmentLayer.lineWidth = lineWidth
+      segmentLayer.lineDashPattern = [
+        NSNumber(value: Double(segmentLength + overlap)),
+        NSNumber(value: Double(gapLength))
+      ]
+      segmentLayer.lineDashPhase = -CGFloat(index) * segmentLength
+    }
+  }
+
+  private func startOrbitingIfNeeded(forceRestart: Bool = false) {
+    let segmentLayers = bloomSegmentLayers + highlightSegmentLayers
+    guard forceRestart || segmentLayers.contains(where: {
+      $0.animation(forKey: "thinkingBorderOrbit") == nil
+    }) else { return }
+    guard bloomPerimeter > 0, highlightPerimeter > 0 else { return }
+
+    let mediaTime = CACurrentMediaTime()
+    let epoch = orbitEpoch ?? mediaTime
+    orbitEpoch = epoch
+    removeOrbitAnimations()
+    let orbitProgress = CGFloat(
+      (mediaTime - epoch).truncatingRemainder(dividingBy: 2.8) / 2.8
+    )
+    addOrbitAnimations(
+      to: bloomSegmentLayers,
+      perimeter: bloomPerimeter,
+      mediaTime: mediaTime,
+      progress: orbitProgress
+    )
+    addOrbitAnimations(
+      to: highlightSegmentLayers,
+      perimeter: highlightPerimeter,
+      mediaTime: mediaTime,
+      progress: orbitProgress
+    )
+  }
+
+  private func addOrbitAnimations(
+    to segmentLayers: [CAShapeLayer],
+    perimeter: CGFloat,
+    mediaTime: CFTimeInterval,
+    progress: CGFloat
+  ) {
+    let segmentLength = perimeter / CGFloat(Self.segmentCount)
+    for (index, segmentLayer) in segmentLayers.enumerated() {
+      let basePhase = -CGFloat(index) * segmentLength
+      segmentLayer.lineDashPhase = basePhase
+      let orbit = CABasicAnimation(keyPath: "lineDashPhase")
+      let currentPhase = basePhase - perimeter * progress
+      orbit.fromValue = currentPhase
+      orbit.toValue = currentPhase - perimeter
       orbit.duration = 2.8
       orbit.repeatCount = .infinity
       orbit.timingFunction = CAMediaTimingFunction(name: .linear)
       orbit.isRemovedOnCompletion = false
-      gradientLayer.add(orbit, forKey: "thinkingBorderOrbit")
+      orbit.beginTime = segmentLayer.convertTime(mediaTime, from: nil)
+      segmentLayer.add(orbit, forKey: "thinkingBorderOrbit")
     }
+  }
+
+  private func stopOrbiting() {
+    orbitEpoch = nil
+    removeOrbitAnimations()
+  }
+
+  private func removeOrbitAnimations() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for segmentLayer in bloomSegmentLayers + highlightSegmentLayers {
+      segmentLayer.removeAnimation(forKey: "thinkingBorderOrbit")
+    }
+    CATransaction.commit()
   }
 }

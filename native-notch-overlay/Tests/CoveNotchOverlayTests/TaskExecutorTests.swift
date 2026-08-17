@@ -39,7 +39,10 @@ final class TaskExecutorTests: XCTestCase {
     let result = await executor.execute(.liveInformation(request))
 
     XCTAssertEqual(result, .error("I don't have live data for that asset yet."))
-    XCTAssertEqual(logs, ["Executing LiveInformation(weather(locationProvided:false,summary))"])
+    XCTAssertEqual(logs.count, 1)
+    XCTAssertTrue(logs[0].hasPrefix(
+      "[Diagnostics] tool=liveInformation.weather(locationProvided:false,summary) toolLatencyMs="
+    ))
   }
 
   func testApplicationLaunchSuccessReturnsOpenedStatus() async {
@@ -57,7 +60,8 @@ final class TaskExecutorTests: XCTestCase {
 
     XCTAssertEqual(result, .status("Spotify Opened"))
     XCTAssertEqual(launchedApplications, ["Spotify"])
-    XCTAssertEqual(logs, ["Executing OpenApp(Spotify)"])
+    XCTAssertEqual(logs.count, 1)
+    XCTAssertTrue(logs[0].hasPrefix("[Diagnostics] tool=openApplication toolLatencyMs="))
   }
 
   func testApplicationLaunchFailureReturnsError() async {
@@ -93,13 +97,10 @@ final class TaskExecutorTests: XCTestCase {
     XCTAssertEqual(chromeResult, .status("Chrome Opened"))
     XCTAssertEqual(finderResult, .status("Finder Opened"))
     XCTAssertEqual(launchedApplications, ["Chrome", "Finder"])
-    XCTAssertEqual(
-      logs,
-      [
-        "Executing OpenApp(Chrome)",
-        "Executing OpenApp(Finder)"
-      ]
-    )
+    XCTAssertEqual(logs.count, 2)
+    XCTAssertTrue(logs.allSatisfy {
+      $0.hasPrefix("[Diagnostics] tool=openApplication toolLatencyMs=")
+    })
   }
 
   func testTaskResultSupportsFutureOutputTypes() {
@@ -142,7 +143,10 @@ final class TaskExecutorTests: XCTestCase {
 
     XCTAssertEqual(result, .status("Wi-Fi disabled."))
     XCTAssertEqual(commands, [.wifi(false)])
-    XCTAssertEqual(logs, ["Executing SystemControl(wifi(false))"])
+    XCTAssertEqual(logs.count, 1)
+    XCTAssertTrue(logs[0].hasPrefix(
+      "[Diagnostics] tool=systemControl.wifi toolLatencyMs="
+    ))
   }
 
   func testRealApplicationLaunchWhenEnabled() async throws {

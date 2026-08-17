@@ -29,8 +29,7 @@ final class GeminiClient {
       try await streamingHTTPClient.sendServerSentEvents(
         configuration.request,
         body: requestBody(input: input)
-      ) { [log] data in
-        log("[Gemini] Raw streaming response event:\n\(Self.rawBody(data))")
+      ) { data in
         let response: ResponseBody
         do {
           response = try JSONDecoder().decode(ResponseBody.self, from: data)
@@ -104,7 +103,6 @@ final class GeminiClient {
     }
 
     log("[Gemini] HTTP status: \(httpResponse.statusCode)")
-    log("[Gemini] Raw response body:\n\(Self.rawBody(data))")
 
     guard (200...299).contains(httpResponse.statusCode) else {
       throw httpFailure(
@@ -226,7 +224,6 @@ final class GeminiClient {
       )
     case .http(let statusCode, let data):
       log("[Gemini] HTTP status: \(statusCode)")
-      log("[Gemini] Raw response body:\n\(Self.rawBody(data))")
       return httpFailure(
         statusCode: statusCode,
         data: data,
@@ -355,11 +352,6 @@ final class GeminiClient {
   private func nonEmpty(_ value: String?) -> String? {
     let value = value?.trimmingCharacters(in: .whitespacesAndNewlines)
     return value?.isEmpty == false ? value : nil
-  }
-
-  private static func rawBody(_ data: Data) -> String {
-    guard !data.isEmpty else { return "<empty>" }
-    return String(data: data, encoding: .utf8) ?? "<non-UTF-8: \(data.count) bytes>"
   }
 
   private struct RequestBody: Encodable {

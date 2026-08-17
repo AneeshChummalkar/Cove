@@ -95,6 +95,7 @@ final class ConversationViewModel: ObservableObject {
   private let minimumThinkingDurationNanoseconds: UInt64
   private let responseDisplayDuration: (String) -> UInt64
   private let failureDisplayDurationNanoseconds: UInt64
+  private let diagnosticsLog: (String) -> Void
   private var presentationTask: Task<Void, Never>?
   private var turns: [Turn] = []
 
@@ -106,7 +107,8 @@ final class ConversationViewModel: ObservableObject {
     minimumThinkingDurationNanoseconds: UInt64 = 650_000_000,
     responseDisplayDuration: @escaping (String) -> UInt64 =
       ConversationViewModel.readableDisplayDuration,
-    failureDisplayDurationNanoseconds: UInt64 = 3_500_000_000
+    failureDisplayDurationNanoseconds: UInt64 = 3_500_000_000,
+    diagnosticsLog: @escaping (String) -> Void = { print($0) }
   ) {
     self.request = request ?? { input in
       try await AIServiceFactory.makeService().request(input: input)
@@ -126,6 +128,7 @@ final class ConversationViewModel: ObservableObject {
     self.minimumThinkingDurationNanoseconds = minimumThinkingDurationNanoseconds
     self.responseDisplayDuration = responseDisplayDuration
     self.failureDisplayDurationNanoseconds = failureDisplayDurationNanoseconds
+    self.diagnosticsLog = diagnosticsLog
   }
 
   deinit {
@@ -143,6 +146,7 @@ final class ConversationViewModel: ObservableObject {
       guard let self else { return }
 
       let thinkingStartedAt = DispatchTime.now().uptimeNanoseconds
+      let requestStartedAt = DispatchTime.now().uptimeNanoseconds
       var receivedPartialResponse = false
       let result: Result<String, Error>
       do {
@@ -164,6 +168,14 @@ final class ConversationViewModel: ObservableObject {
       } catch {
         result = .failure(error)
       }
+
+      let requestElapsed = DispatchTime.now().uptimeNanoseconds - requestStartedAt
+      let requestMilliseconds = Double(requestElapsed) / 1_000_000
+      diagnosticsLog(String(
+        format: "[Diagnostics] capability=conversation modelRequestLatencyMs=%.2f totalLatencyMs=%.2f",
+        requestMilliseconds,
+        requestMilliseconds
+      ))
 
       let thinkingElapsed = DispatchTime.now().uptimeNanoseconds - thinkingStartedAt
       if !receivedPartialResponse, thinkingElapsed < minimumThinkingDurationNanoseconds {

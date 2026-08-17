@@ -7,6 +7,8 @@ private let compactPanelHeight: CGFloat = 46
 private let expandedPanelWidth: CGFloat = 438
 private let expandedPanelHeight: CGFloat = 76
 private let textModePanelHeight: CGFloat = expandedPanelHeight + 26
+private let confirmationPanelWidth: CGFloat = 500
+private let confirmationPanelHeight: CGFloat = 112
 private let minimumCompactPanelWidth: CGFloat = 188
 private let notchHorizontalPadding: CGFloat = 34
 private let notchAttachOverlap: CGFloat = 11
@@ -123,6 +125,7 @@ final class CapsuleView: NSView {
   var onTextEditingChanged: ((Bool) -> Void)?
   var onProcessingChanged: ((Bool) -> Void)?
   var onProcessingToneChanged: ((ThinkingBorderTone?) -> Void)?
+  var onConfirmationInteractionChanged: ((Bool) -> Void)?
 
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
@@ -151,6 +154,7 @@ final class CapsuleView: NSView {
   private var taskActivityKind: TaskActivityKind?
   private var conversationPresentationState: ConversationPresentationState = .idle
   private var currentMode: CoveMode = .idle
+  private let semanticLighting = SemanticLightingStateResolver()
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -313,6 +317,9 @@ final class CapsuleView: NSView {
           taskState: taskState
         )
         self?.updateThinkingBorder()
+        self?.onConfirmationInteractionChanged?(
+          Self.isConfirmationState(taskState)
+        )
       }
 
     taskActivityCancellable = taskPresentationViewModel.$activityKind
@@ -331,33 +338,19 @@ final class CapsuleView: NSView {
   }
 
   private func updateThinkingBorder() {
-    let tone: ThinkingBorderTone?
-    switch taskPresentationState {
-    case .thinking:
-      tone = taskActivityKind == .search ? .yellow : .green
-    case .executing:
-      tone = taskActivityKind == .search ? .yellow : .green
-    case .failure:
-      tone = .red
-    case .success:
-      tone = taskActivityKind == .search ? .yellow : .green
-    case .idle:
-      switch conversationPresentationState {
-      case .thinking:
-        tone = .blue
-      case .response:
-        tone = .blue
-      case .failure:
-        tone = .red
-      case .idle:
-        tone = currentMode == .hoverPrompt ? .idle : nil
-      }
-    }
-
-    onProcessingToneChanged?(tone)
+    onProcessingToneChanged?(semanticLighting.tone(
+      taskState: taskPresentationState,
+      activityKind: taskActivityKind,
+      conversationState: conversationPresentationState
+    ))
     onProcessingChanged?(
       taskPresentationState != .idle || conversationPresentationState != .idle
     )
+  }
+
+  private static func isConfirmationState(_ state: TaskPresentationState) -> Bool {
+    if case .confirmation = state { return true }
+    return false
   }
 
   private func render(mode: CoveMode, taskState: TaskPresentationState) {
@@ -555,7 +548,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var isAwaitingPromptFocus = false
   private var isProcessing = false
   private var isTextModeActive = false
+  private var isPromptInteractionRequested = false
+  private var isConfirmationInteractionRequested = false
   private var suppressesHoverUntilExit = false
+  private var hoverInteraction = HoverInteractionStateMachine()
   private var lastLoggedNotchDescription = ""
   private var springFrame: SpringFrame?
   private var springVelocity = SpringFrame(NSRect.zero)
@@ -673,14 +669,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     capsuleView.onTaskPresentationStarted = { [weak self] in
       guard let self else { return }
+      _ = hoverInteraction.forceExpanded()
+      isHovering = true
       setTextModeActive(false)
       setOverlayState(.expanded)
     }
     capsuleView.onTaskPresentationFinished = { [weak self] in
       guard let self else { return }
       suppressesHoverUntilExit = true
-      isHovering = false
-      setOverlayState(.compact)
+      collapseHoverImmediately()
       setTextModeActive(false)
       Task { @MainActor in
         CoveViewModel.shared.returnToIdle()
@@ -689,8 +686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     capsuleView.onConversationPresentationFinished = { [weak self] in
       guard let self else { return }
       suppressesHoverUntilExit = true
-      isHovering = false
-      setOverlayState(.compact)
+      collapseHoverImmediately()
       setTextModeActive(false)
       Task { @MainActor in
         CoveViewModel.shared.returnToIdle()
@@ -698,6 +694,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     capsuleView.onConversationPresentationStarted = { [weak self] in
       guard let self else { return }
+      _ = hoverInteraction.forceExpanded()
+      isHovering = true
       setTextModeActive(true)
       setOverlayState(.expanded)
     }
@@ -712,11 +710,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let self else { return }
       self.isProcessing = isProcessing
       if isProcessing {
+        _ = hoverInteraction.forceExpanded()
+        isHovering = true
         setOverlayState(.expanded)
       }
     }
     capsuleView.onProcessingToneChanged = { [weak self] tone in
       self?.processingBorderView?.setTone(tone)
+    }
+    capsuleView.onConfirmationInteractionChanged = { [weak self] isPending in
+      self?.setConfirmationInteractionEnabled(isPending)
     }
     print("[Settings] Gear handler installed on CapsuleView:", [
       "appDelegate": String(describing: ObjectIdentifier(self)),
@@ -756,6 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     processingBorderView.autoresizingMask = [.width, .height]
     processingBorderView.updateFromCurrentPresentationBounds()
+    processingBorderView.setTone(.idle)
     capsuleView.addSubview(processingBorderView, positioned: .above, relativeTo: nil)
 
     [
@@ -850,8 +854,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       )
     case .expanded:
       return NSSize(
-        width: expandedPanelWidth,
-        height: isTextModeActive ? textModePanelHeight : expandedPanelHeight
+        width: isConfirmationInteractionRequested
+          ? confirmationPanelWidth
+          : expandedPanelWidth,
+        height: isConfirmationInteractionRequested
+          ? confirmationPanelHeight
+          : (isTextModeActive ? textModePanelHeight : expandedPanelHeight)
       )
     }
   }
@@ -866,6 +874,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       width: size.width,
       height: size.height
     )
+  }
+
+  private func hoverRegions(for metrics: NotchMetrics) -> HoverInteractionRegions {
+    HoverInteractionRegions(
+      compactFrame: panelFrame(for: .compact, metrics: metrics),
+      expandedFrame: panelFrame(for: .expanded, metrics: metrics),
+      screenFrame: metrics.screenFrame,
+      slop: hoverSlop
+    )
+  }
+
+  private func applyHoverCommand(_ command: HoverInteractionCommand) {
+    let wasHovering = isHovering
+    isHovering = hoverInteraction.keepsOverlayExpanded
+    if wasHovering != isHovering {
+      print("Cove hover state:", isHovering ? "hovering" : "not hovering")
+    }
+
+    switch command {
+    case .none:
+      return
+    case .expand:
+      setOverlayState(.expanded)
+      Task { @MainActor in CoveViewModel.shared.showHoverPrompt() }
+    case .collapse:
+      setOverlayState(.compact)
+      Task { @MainActor in CoveViewModel.shared.returnToIdle() }
+    }
+  }
+
+  private func collapseHoverImmediately() {
+    _ = hoverInteraction.forceCollapsed()
+    isHovering = false
+    setOverlayState(.compact)
   }
 
   private func startSettingsMouseGate() {
@@ -887,33 +929,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       )
       let settingsFrameOnScreen = panel.convertToScreen(settingsFrame)
       let isOverSettings = settingsFrameOnScreen.contains(mouseLocation)
-      let hoverFrame = panel.frame.insetBy(dx: -hoverSlop, dy: -hoverSlop)
       let shouldPreserveCompactSettingsClick = overlayState == .compact && isOverSettings
-      let isInsideHoverFrame = hoverFrame.contains(mouseLocation)
+      guard let screen = primaryScreen() else { return }
+      let metrics = notchMetrics(for: screen)
+      let regions = hoverRegions(for: metrics)
+      let isInsideRetentionRegion = regions.retention.contains(mouseLocation)
       let isTextEditorFocused = panel.firstResponder is NSTextView
       if isEditingText != isTextEditorFocused {
         isEditingText = isTextEditorFocused
       }
-      if suppressesHoverUntilExit && !isInsideHoverFrame {
+      if suppressesHoverUntilExit && !isInsideRetentionRegion {
         suppressesHoverUntilExit = false
       }
-      let nextHoverState = isEditingText || isAwaitingPromptFocus || isProcessing || (
-        isInsideHoverFrame &&
-          !suppressesHoverUntilExit &&
-          !shouldPreserveCompactSettingsClick
+      let isPinned = isEditingText || isAwaitingPromptFocus || isProcessing
+        || isSettingsPresented
+      let hoverCommand = hoverInteraction.update(
+        HoverInteractionSample(
+          pointer: mouseLocation,
+          regions: regions,
+          isPinned: isPinned,
+          canActivate: !suppressesHoverUntilExit && !shouldPreserveCompactSettingsClick,
+          time: ProcessInfo.processInfo.systemUptime
+        )
       )
-
-      if !isSettingsPresented && isHovering != nextHoverState {
-        isHovering = nextHoverState
-        print("Cove hover state:", nextHoverState ? "hovering" : "not hovering")
-        setOverlayState(nextHoverState ? .expanded : .compact)
-        Task { @MainActor in
-          if nextHoverState {
-            CoveViewModel.shared.showHoverPrompt()
-          } else {
-            CoveViewModel.shared.returnToIdle()
-          }
-        }
+      if !isSettingsPresented {
+        applyHoverCommand(hoverCommand)
       }
 
       let shouldAcceptMouseEvents = isOverSettings || panel.allowsKeyInteraction
@@ -953,8 +993,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if panel.frame.contains(location) {
       if overlayState == .compact {
         suppressesHoverUntilExit = false
-        isHovering = true
-        setOverlayState(.expanded)
+        applyHoverCommand(hoverInteraction.forceExpanded())
       }
       requestPromptFocus()
       return
@@ -976,7 +1015,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private func requestPromptFocus() {
     guard !isProcessing else { return }
-    isHovering = true
+    applyHoverCommand(hoverInteraction.forceExpanded())
     isAwaitingPromptFocus = true
     Task { @MainActor [weak self] in
       CoveViewModel.shared.showHoverPrompt()
@@ -996,6 +1035,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     panel.makeFirstResponder(nil)
     isEditingText = false
     isAwaitingPromptFocus = false
+    _ = hoverInteraction.forceCollapsed()
     isHovering = false
     suppressesHoverUntilExit = true
     applicationActiveBeforePrompt = nil
@@ -1008,8 +1048,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func setPromptInteractionEnabled(_ isEnabled: Bool) {
+    isPromptInteractionRequested = isEnabled
+    updatePanelInteraction()
+  }
+
+  private func setConfirmationInteractionEnabled(_ isEnabled: Bool) {
+    isConfirmationInteractionRequested = isEnabled
+    if isEnabled {
+      _ = hoverInteraction.forceExpanded()
+      isHovering = true
+      setOverlayState(.expanded)
+    }
+    if overlayState == .expanded, let screen = primaryScreen() {
+      animatePanel(to: panelFrame(for: .expanded, metrics: notchMetrics(for: screen)))
+    }
+    updatePanelInteraction()
+  }
+
+  private func updatePanelInteraction() {
     guard let panel else { return }
 
+    let isEnabled = isPromptInteractionRequested || isConfirmationInteractionRequested
+    guard panel.allowsKeyInteraction != isEnabled else {
+      if isEnabled { panel.ignoresMouseEvents = false }
+      return
+    }
     panel.allowsKeyInteraction = isEnabled
     if isEnabled {
       applicationActiveBeforePrompt = NSWorkspace.shared.frontmostApplication
@@ -1164,6 +1227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.syncProcessingBorderToCurrentPresentation()
         self.springFrame = target
         self.springVelocity = SpringFrame(NSRect.zero)
+        self.hoverInteraction.animationDidSettle(
+          expanded: self.overlayState == .expanded
+        )
         self.logPanelFrame(targetFrame, reason: "spring settled")
         timer.invalidate()
       }
@@ -1211,6 +1277,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       "appIsHidden": NSApp.isHidden
     ])
     isSettingsPresented = true
+    _ = hoverInteraction.forceExpanded()
+    isHovering = true
     setOverlayState(.expanded)
     setPanelAlpha(activeAlpha)
 
@@ -1242,22 +1310,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     isSettingsPresented = false
 
-    guard let panel else {
+    guard panel != nil else {
       return
     }
 
-    let hoverFrame = panel.frame.insetBy(dx: -hoverSlop, dy: -hoverSlop)
-    let nextHoverState = hoverFrame.contains(NSEvent.mouseLocation)
-    isHovering = nextHoverState
-    setOverlayState(nextHoverState ? .expanded : .compact)
-
-    Task { @MainActor in
-      if nextHoverState {
-        CoveViewModel.shared.showHoverPrompt()
-      } else {
-        CoveViewModel.shared.returnToIdle()
-      }
-    }
+    guard let screen = primaryScreen() else { return }
+    let regions = hoverRegions(for: notchMetrics(for: screen))
+    let command = hoverInteraction.update(.init(
+      pointer: NSEvent.mouseLocation,
+      regions: regions,
+      isPinned: false,
+      canActivate: true,
+      time: ProcessInfo.processInfo.systemUptime
+    ))
+    applyHoverCommand(command)
   }
 
   private func logNotchMetrics(_ metrics: NotchMetrics) {

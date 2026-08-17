@@ -19,16 +19,16 @@ final class FileOperationExecutor {
     self.trash = trash
   }
 
-  func execute(_ operation: FileOperation) -> TaskResult {
+  func execute(_ operation: FileOperation, confirmed: Bool = false) -> TaskResult {
     switch operation {
-    case .delete(let name, _):
+    case .delete(let name, _) where !confirmed:
       guard resolver.resolveLocalItem(named: name) != nil else {
         return .error("File or folder not found.")
       }
       pendingOperation = operation
       return .conversation("Delete \(name)? Reply yes to confirm.")
     default:
-      return perform(operation, allowReplacement: false)
+      return perform(operation, allowReplacement: confirmed)
     }
   }
 

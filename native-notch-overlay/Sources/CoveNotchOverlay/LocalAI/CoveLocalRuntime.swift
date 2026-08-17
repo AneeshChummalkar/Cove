@@ -41,8 +41,14 @@ actor CoveLocalRuntime: LocalInferenceRuntime {
     #if canImport(FoundationModels)
     switch await appleRuntime().availabilityReason() {
     case nil:
+      print(
+        "[Diagnostics] runtime=\(profile.runtime.rawValue) profile=\(profile.id) availability=available"
+      )
       return .available(profile)
     case .some(let reason):
+      print(
+        "[Diagnostics] runtime=\(profile.runtime.rawValue) profile=\(profile.id) availability=\(reason)"
+      )
       return .unavailable(reason)
     }
     #else
@@ -192,7 +198,10 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
           conversation and must return isActionRequest false with no actions. Preserve action \
           order. Choose openApplication only for open, launch, or start requests. Choose \
           quitApplication only for quit, close, exit, or stop-application requests. Never invert \
-          the requested application action. Never invent an action. Never mark confirmation as \
+          the requested application action. restartCove means Cove itself; restartMac and \
+          shutdownMac are macOS system actions and must never be represented as quitApplication. \
+          If a restart target is ambiguous, return conversation so Cove can clarify. Never invent \
+          an action, executor, script, or shell command. Never mark confirmation as \
           granted. You may request only the tools in the schema; you do not execute them and you \
           do not report success.
           """
@@ -263,6 +272,12 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
 private enum GeneratedLocalToolName: String, CaseIterable {
   case openApplication
   case quitApplication
+  case restartCove
+  case restartMac
+  case shutdownMac
+  case sleepMac
+  case logOutMac
+  case lockMac
   case createFolder
   case createFile
   case renameItem

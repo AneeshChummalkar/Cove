@@ -7,6 +7,12 @@ final class StructuredLocalActionTests: XCTestCase {
     let requests: [StructuredLocalActionRequest] = [
       .init(tool: .openApplication, target: "Safari"),
       .init(tool: .quitApplication, target: "Spotify"),
+      .init(tool: .restartCove),
+      .init(tool: .restartMac),
+      .init(tool: .shutdownMac),
+      .init(tool: .sleepMac),
+      .init(tool: .logOutMac),
+      .init(tool: .lockMac),
       .init(tool: .createFolder, target: "Projects"),
       .init(tool: .createFile, target: "notes.txt"),
       .init(tool: .renameItem, target: "old.txt", destination: "new.txt"),
@@ -31,6 +37,12 @@ final class StructuredLocalActionTests: XCTestCase {
       [
         .openApp("Safari"),
         .quitApp("Spotify"),
+        .restartCove,
+        .restartMac,
+        .shutdownMac,
+        .sleepMac,
+        .logOutMac,
+        .lockMac,
         .fileOperation(.createFolder("Projects")),
         .fileOperation(.createFile("notes.txt")),
         .fileOperation(.rename(source: "old.txt", destination: "new.txt")),
@@ -86,10 +98,10 @@ final class StructuredLocalActionTests: XCTestCase {
       ]).first
     )
 
-    XCTAssertEqual(
-      ActionSafetyPolicy().evaluate(task),
-      .allowWithExecutorConfirmation
-    )
+    guard case .requireConfirmation(let request) = ActionSafetyPolicy().evaluate(task) else {
+      return XCTFail("Delete should require structured confirmation")
+    }
+    XCTAssertEqual(request.action, .deleteItem("notes.txt"))
   }
 
   @MainActor

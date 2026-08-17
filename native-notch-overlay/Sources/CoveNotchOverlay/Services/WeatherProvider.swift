@@ -46,15 +46,15 @@ struct WeatherResult: Equatable, Sendable {
     switch metric {
     case .precipitation:
       if let probability = precipitationProbabilityPercent {
-        return "\(place): rain \(Int(probability.rounded()))%\(periodSuffix) · Open-Meteo.com"
+        return "\(place): rain \(Int(probability.rounded()))%\(periodSuffix)"
       }
-      return "\(place): \(precipitationMillimeters > 0 ? "rain now" : "no rain now") · Open-Meteo.com"
+      return "\(place): \(precipitationMillimeters > 0 ? "rain now" : "no rain now")"
     case .temperature:
-      return "\(place): \(Int(temperatureCelsius.rounded()))°C\(periodSuffix) · Open-Meteo.com"
+      return "\(place): \(Int(temperatureCelsius.rounded()))°C\(periodSuffix)"
     case .wind:
-      return "\(place): wind \(Int(windKilometersPerHour.rounded())) km/h\(periodSuffix) · Open-Meteo.com"
+      return "\(place): wind \(Int(windKilometersPerHour.rounded())) km/h\(periodSuffix)"
     case .summary:
-      return "\(place): \(Int(temperatureCelsius.rounded()))°C, \(weatherDescription)\(periodSuffix) · Open-Meteo.com"
+      return "\(place): \(Int(temperatureCelsius.rounded()))°C, \(weatherDescription)\(periodSuffix)"
     }
   }
 

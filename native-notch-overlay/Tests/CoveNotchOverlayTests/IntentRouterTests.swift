@@ -40,6 +40,48 @@ final class IntentRouterTests: XCTestCase {
     )
   }
 
+  func testCoveAndMacLifecycleCommandsHaveDistinctTypedRoutes() {
+    let cases: [(String, TaskType)] = [
+      ("Quit Cove", .quitApp("Cove")),
+      ("Close Cove", .quitApp("Cove")),
+      ("Restart Cove", .restartCove),
+      ("Restart my Mac", .restartMac),
+      ("Restart the Mac", .restartMac),
+      ("Restart computer", .restartMac),
+      ("Restart the computer", .restartMac),
+      ("Shut down my Mac", .shutdownMac),
+      ("Shutdown", .shutdownMac),
+      ("Turn off my Mac", .shutdownMac),
+      ("Put my Mac to sleep", .sleepMac),
+      ("Log me out", .logOutMac),
+      ("Lock my Mac", .lockMac),
+      ("Open Safari", .openApp("Safari")),
+      ("Quit Spotify", .quitApp("Spotify"))
+    ]
+
+    for (prompt, task) in cases {
+      XCTAssertEqual(router.route(prompt), .task(task), prompt)
+    }
+
+    XCTAssertNotEqual(router.route("Restart my Mac"), .task(.quitApp("Cove")))
+  }
+
+  func testAmbiguousLifecycleCommandsAskForClarification() {
+    XCTAssertEqual(router.route("Restart"), .task(.clarification(.restartTarget)))
+    XCTAssertEqual(router.route("Close"), .task(.clarification(.closeTarget)))
+  }
+
+  func testCompoundApplicationCommandsCannotRewriteLifecycleActions() {
+    XCTAssertEqual(
+      router.route("Quit Spotify and Restart my Mac"),
+      .tasks([.quitApp("Spotify"), .restartMac])
+    )
+    XCTAssertEqual(
+      router.route("Open Safari and Shut down my Mac"),
+      .tasks([.openApp("Safari"), .shutdownMac])
+    )
+  }
+
   func testMultipleSupportedCommandsRouteAsAnOrderedTaskSequence() {
     XCTAssertEqual(
       router.route("Open Safari. Open Finder. Open Terminal."),

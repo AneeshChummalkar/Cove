@@ -74,17 +74,20 @@ enum LiveInformationProviderError: Error, Equatable {
 }
 
 struct DefaultLiveInformationProvider: LiveInformationProviding {
+  private let timeProvider: any TimeInformationProviding
   private let marketProvider: any MarketDataProviding
   private let currencyProvider: any CurrencyExchangeProviding
   private let locationResolver: any LocationResolving
   private let weatherProvider: any WeatherProviding
 
   init(
+    timeProvider: any TimeInformationProviding = FoundationTimeInformationProvider(),
     marketProvider: any MarketDataProviding = DefaultMarketDataProvider(),
     currencyProvider: any CurrencyExchangeProviding = ExchangeRateAPIProvider(),
     locationResolver: any LocationResolving = OpenMeteoLocationResolver(),
     weatherProvider: any WeatherProviding = OpenMeteoWeatherProvider()
   ) {
+    self.timeProvider = timeProvider
     self.marketProvider = marketProvider
     self.currencyProvider = currencyProvider
     self.locationResolver = locationResolver
@@ -94,10 +97,14 @@ struct DefaultLiveInformationProvider: LiveInformationProviding {
   func fetch(_ request: LiveInformationRequest) async
     -> Result<LiveInformationResult, LiveInformationProviderError> {
     switch request {
+    case .time(let request):
+      return .success(timeProvider.currentTime(for: request))
     case .market(let request):
       return await marketResult(request)
     case .currencyExchange(let request):
       return await currencyResult(request)
+    case .currencyClarification(let question):
+      return .success(.init(responseText: question, sources: [], timestamp: nil))
     case .weather(let request):
       return await weatherResult(request)
     case .sportsScore, .news, .timeSensitive:
@@ -143,8 +150,8 @@ struct DefaultLiveInformationProvider: LiveInformationProviding {
     let converted = quote.value * exchange.rate
     guard converted.isFiniteAndReasonable else { return .failure(.currencyTemporarilyUnavailable) }
     let unit = quote.unit.map { " / \($0)" } ?? ""
-    let text = "\(quote.instrument.displayName): \(format(converted, currency: request.targetCurrency))"
-      + "\(unit) · ExchangeRate-API.com daily FX"
+    let text = "\(quote.instrument.displayName): "
+      + "\(format(converted, currency: request.targetCurrency))\(unit)"
     return .success(LiveInformationResult(
       responseText: text,
       sources: [quote.source, exchange.source],
@@ -165,14 +172,8 @@ struct DefaultLiveInformationProvider: LiveInformationProviding {
     }
     let converted = amount * exchange.rate
     guard converted.isFiniteAndReasonable else { return .failure(.currencyTemporarilyUnavailable) }
-    let text: String
-    if request.amount == nil {
-      text = "\(request.base.rawValue) → \(request.quote.rawValue): "
-        + "\(format(converted, currency: request.quote)) · ExchangeRate-API.com daily reference"
-    } else {
-      text = "\(plain(amount)) \(request.base.rawValue) ≈ "
-        + "\(format(converted, currency: request.quote)) · ExchangeRate-API.com daily reference"
-    }
+    let text = "\(formatBase(amount, request: request)) ≈ "
+      + format(converted, currency: request.quote)
     return .success(LiveInformationResult(
       responseText: text,
       sources: [exchange.source],
@@ -234,6 +235,13 @@ struct DefaultLiveInformationProvider: LiveInformationProviding {
     formatter.maximumFractionDigits = value < 1 ? 8 : 2
     let numeric = formatter.string(from: value as NSDecimalNumber) ?? plain(value)
     return currency.symbol.map { "\($0)\(numeric)" } ?? "\(numeric) \(currency.rawValue)"
+  }
+
+  private func formatBase(_ amount: Decimal, request: CurrencyExchangeRequest) -> String {
+    if request.baseDisplay == .symbol, let symbol = request.base.symbol {
+      return "\(symbol)\(plain(amount))"
+    }
+    return "\(plain(amount)) \(request.base.rawValue)"
   }
 
   private func plain(_ value: Decimal) -> String {

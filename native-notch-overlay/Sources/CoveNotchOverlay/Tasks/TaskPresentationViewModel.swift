@@ -8,24 +8,34 @@ final class TaskPresentationViewModel: ObservableObject {
   var onPresentationFinished: (() -> Void)?
 
   private let executor: TaskExecutor
+  private let safetyPolicy: ActionSafetyPolicy
+  private let confirmationController: ActionConfirmationController
   private let thinkingDisplayDurationNanoseconds: UInt64
   private let minimumExecutionDurationNanoseconds: UInt64
   private let resultDisplayDurationNanoseconds: UInt64
   private let informationalResultDisplayDurationNanoseconds: UInt64
+  private let confirmationTimeoutNanoseconds: UInt64
   private var presentationTask: Task<Void, Never>?
+  private var remainingTasks: [TaskType] = []
 
   init(
     executor: TaskExecutor = TaskExecutor(),
+    safetyPolicy: ActionSafetyPolicy = ActionSafetyPolicy(),
+    confirmationController: ActionConfirmationController? = nil,
     thinkingDisplayDurationNanoseconds: UInt64 = 650_000_000,
     minimumExecutionDurationNanoseconds: UInt64 = 750_000_000,
     resultDisplayDurationNanoseconds: UInt64 = 1_350_000_000,
-    informationalResultDisplayDurationNanoseconds: UInt64 = 5_000_000_000
+    informationalResultDisplayDurationNanoseconds: UInt64 = 5_000_000_000,
+    confirmationTimeoutNanoseconds: UInt64 = 15_000_000_000
   ) {
     self.executor = executor
+    self.safetyPolicy = safetyPolicy
+    self.confirmationController = confirmationController ?? ActionConfirmationController()
     self.thinkingDisplayDurationNanoseconds = thinkingDisplayDurationNanoseconds
     self.minimumExecutionDurationNanoseconds = minimumExecutionDurationNanoseconds
     self.resultDisplayDurationNanoseconds = resultDisplayDurationNanoseconds
     self.informationalResultDisplayDurationNanoseconds = informationalResultDisplayDurationNanoseconds
+    self.confirmationTimeoutNanoseconds = confirmationTimeoutNanoseconds
   }
 
   deinit {
@@ -37,74 +47,140 @@ final class TaskPresentationViewModel: ObservableObject {
   }
 
   func present(_ tasks: [TaskType]) {
-    guard let firstTask = tasks.first else { return }
+    guard !tasks.isEmpty else { return }
 
     presentationTask?.cancel()
-    activityKind = Self.activityKind(for: firstTask)
-    state = .thinking
-    let thinkingDuration = thinkingDisplayDurationNanoseconds
+    _ = confirmationController.cancel()
+    remainingTasks = tasks
+    presentNextTask()
+  }
 
-    presentationTask = Task { @MainActor [weak self] in
-      guard let self else { return }
-
-      for (index, task) in tasks.enumerated() {
-        if index > 0 {
-          activityKind = Self.activityKind(for: task)
-          state = .thinking
-        }
-
-        try? await Task.sleep(nanoseconds: thinkingDuration)
-        guard !Task.isCancelled else { return }
-
-        state = .executing(Self.executingMessage(for: task))
-        await Task.yield()
-        guard !Task.isCancelled else { return }
-
-        let executionStartedAt = DispatchTime.now().uptimeNanoseconds
-        let result = await executor.execute(task)
-        let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
-        if executionElapsed < minimumExecutionDurationNanoseconds {
-          try? await Task.sleep(
-            nanoseconds: minimumExecutionDurationNanoseconds - executionElapsed
-          )
-        }
-        guard !Task.isCancelled else { return }
-
-        let resultState = Self.presentationState(for: result, task: task)
-        state = resultState
-
-        let resultDuration = task.isInformational
-          ? informationalResultDisplayDurationNanoseconds
-          : resultDisplayDurationNanoseconds
-        if case .failure = resultState {
-          try? await Task.sleep(nanoseconds: resultDuration)
-          guard !Task.isCancelled else { return }
-        } else if task.holdsResultForReading {
-          try? await Task.sleep(nanoseconds: resultDuration)
-          guard !Task.isCancelled else { return }
-        }
-      }
-
-      state = .idle
-      activityKind = nil
-      presentationTask = nil
-      onPresentationFinished?()
+  func confirmPendingAction() {
+    guard case .confirmation = state,
+          let approvedAction = confirmationController.approve() else {
+      return
     }
+
+    presentationTask?.cancel()
+    execute(approvedAction)
+  }
+
+  func cancelConfirmation() {
+    guard confirmationController.cancel() else { return }
+    presentationTask?.cancel()
+    remainingTasks.removeAll()
+    finishPresentation()
   }
 
   func presentSafetyRejection(_ message: String) {
     presentationTask?.cancel()
+    _ = confirmationController.cancel()
+    remainingTasks.removeAll()
     activityKind = .systemAction
     state = .failure(message)
     let resultDuration = resultDisplayDurationNanoseconds
     presentationTask = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: resultDuration)
       guard let self, !Task.isCancelled else { return }
-      state = .idle
-      activityKind = nil
-      presentationTask = nil
-      onPresentationFinished?()
+      finishPresentation()
     }
+  }
+
+  private func presentNextTask() {
+    guard !remainingTasks.isEmpty else {
+      finishPresentation()
+      return
+    }
+
+    let task = remainingTasks.removeFirst()
+    activityKind = Self.activityKind(for: task)
+
+    switch safetyPolicy.evaluate(task) {
+    case .deny(let message):
+      presentSafetyRejection(message)
+    case .requireConfirmation(let request):
+      guard confirmationController.requestConfirmation(for: task, request: request) else {
+        presentSafetyRejection("Cove couldn’t verify this confirmation request.")
+        return
+      }
+      state = .confirmation(request)
+      let timeout = confirmationTimeoutNanoseconds
+      presentationTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(nanoseconds: timeout)
+        guard let self, !Task.isCancelled else { return }
+        _ = confirmationController.cancel()
+        remainingTasks.removeAll()
+        finishPresentation()
+      }
+    case .allow:
+      state = .thinking
+      let thinkingDuration = thinkingDisplayDurationNanoseconds
+      presentationTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(nanoseconds: thinkingDuration)
+        guard let self, !Task.isCancelled else { return }
+        await execute(task)
+      }
+    }
+  }
+
+  private func execute(_ task: TaskType) async {
+    await executeTask(task) {
+      await self.executor.execute(task)
+    }
+  }
+
+  private func execute(_ approvedAction: ApprovedAction) {
+    let task = approvedAction.task
+    state = .executing(Self.executingMessage(for: task))
+    presentationTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await executeTask(task) {
+        await self.executor.execute(approvedAction)
+      }
+    }
+  }
+
+  private func executeTask(
+    _ task: TaskType,
+    operation: () async -> TaskResult
+  ) async {
+    state = .executing(Self.executingMessage(for: task))
+    await Task.yield()
+    guard !Task.isCancelled else { return }
+
+    let executionStartedAt = DispatchTime.now().uptimeNanoseconds
+    let result = await operation()
+    let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
+    if executionElapsed < minimumExecutionDurationNanoseconds {
+      try? await Task.sleep(
+        nanoseconds: minimumExecutionDurationNanoseconds - executionElapsed
+      )
+    }
+    guard !Task.isCancelled else { return }
+
+    let resultState = Self.presentationState(for: result, task: task)
+    state = resultState
+
+    let resultDuration = task.isInformational
+      ? informationalResultDisplayDurationNanoseconds
+      : resultDisplayDurationNanoseconds
+    if case .failure = resultState {
+      try? await Task.sleep(nanoseconds: resultDuration)
+      guard !Task.isCancelled else { return }
+    } else if task.holdsResultForReading {
+      try? await Task.sleep(nanoseconds: resultDuration)
+      guard !Task.isCancelled else { return }
+    }
+
+    presentationTask = nil
+    presentNextTask()
+  }
+
+  private func finishPresentation() {
+    state = .idle
+    activityKind = nil
+    presentationTask = nil
+    onPresentationFinished?()
   }
 
   private static func activityKind(for task: TaskType) -> TaskActivityKind {
@@ -113,11 +189,9 @@ final class TaskPresentationViewModel: ObservableObject {
       return .search
     case .openApp(let name):
       return name.lowercased().hasPrefix("search ") ? .search : .systemAction
-    case .quitApp:
-      return .systemAction
-    case .fileOperation, .confirmFileOperation:
-      return .systemAction
-    case .systemControl:
+    case .quitApp, .restartCove, .restartMac, .shutdownMac, .sleepMac,
+         .logOutMac, .lockMac, .clarification, .fileOperation,
+         .confirmFileOperation, .systemControl:
       return .systemAction
     }
   }
@@ -130,6 +204,20 @@ final class TaskPresentationViewModel: ObservableObject {
       return "Opening \(appName)..."
     case .quitApp(let appName):
       return "Quitting \(appName)..."
+    case .restartCove:
+      return "Restarting Cove..."
+    case .restartMac:
+      return "Requesting restart..."
+    case .shutdownMac:
+      return "Requesting shut down..."
+    case .sleepMac:
+      return "Putting Mac to sleep..."
+    case .logOutMac:
+      return "Requesting log out..."
+    case .lockMac:
+      return "Locking Mac..."
+    case .clarification:
+      return "Clarifying..."
     case .fileOperation, .confirmFileOperation:
       return "Working with files..."
     case .systemControl(let command):
@@ -167,7 +255,9 @@ private extension TaskType {
 
   var holdsResultForReading: Bool {
     switch self {
-    case .calculation, .systemControl, .liveInformation:
+    case .calculation, .systemControl, .liveInformation, .restartCove,
+         .restartMac, .shutdownMac, .sleepMac, .logOutMac, .lockMac,
+         .clarification:
       return true
     default:
       return false

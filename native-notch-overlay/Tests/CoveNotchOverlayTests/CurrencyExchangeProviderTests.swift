@@ -11,30 +11,40 @@ final class CurrencyExchangeProviderTests: XCTestCase {
   }
 
   func testCurrencyNaturalLanguageMatrixRoutesToTypedExchangeRequests() {
-    let cases: [(String, CurrencyCode, CurrencyCode, Decimal?)] = [
-      ("USD to INR", .usd, .inr, nil),
-      ("INR to USD", .inr, .usd, nil),
-      ("USD to pounds", .usd, .gbp, nil),
-      ("GBP to INR", .gbp, .inr, nil),
-      ("JPY to INR", .jpy, .inr, nil),
-      ("EUR to USD", .eur, .usd, nil),
-      ("100 USD in INR", .usd, .inr, 100),
-      ("5000 rupees in dollars", .inr, .usd, 5_000),
-      ("100 euros in yen", .eur, .jpy, 100),
-      ("How much is 50 GBP in INR?", .gbp, .inr, 50)
+    let cases: [(String, CurrencyCode, CurrencyCode, Decimal?, CurrencyDisplayPreference)] = [
+      ("1 USD in INR", .usd, .inr, 1, .code),
+      ("What is 1 USD in INR?", .usd, .inr, 1, .code),
+      ("1 $ in ₹", .usd, .inr, 1, .symbol),
+      ("$1 in ₹", .usd, .inr, 1, .symbol),
+      ("1$ in ₹", .usd, .inr, 1, .symbol),
+      ("$1 → ₹", .usd, .inr, 1, .symbol),
+      ("USD → INR", .usd, .inr, nil, .code),
+      ("USD to INR", .usd, .inr, nil, .code),
+      ("100 dollars in rupees", .usd, .inr, 100, .symbol),
+      ("100 rupees in dollars", .inr, .usd, 100, .symbol),
+      ("₹100 in $", .inr, .usd, 100, .symbol),
+      ("€100 in £", .eur, .gbp, 100, .symbol),
+      ("¥1000 in ₹", .jpy, .inr, 1_000, .symbol),
+      ("100 USD to INR", .usd, .inr, 100, .code),
+      ("100 EUR in GBP", .eur, .gbp, 100, .symbol),
+      ("How much is 50 GBP in INR?", .gbp, .inr, 50, .symbol)
     ]
     let router = IntentRouter()
-    for (input, base, quote, amount) in cases {
+    for (input, base, quote, amount, display) in cases {
       XCTAssertEqual(
         router.route(input),
         .task(.liveInformation(.currencyExchange(.init(
-          base: base, quote: quote, amount: amount
+          base: base, quote: quote, amount: amount, baseDisplay: display
         )))), input
       )
     }
     XCTAssertEqual(router.route("What is USD?"), .conversation)
-    XCTAssertEqual(router.route("$ to INR"), .conversation, "A shared dollar symbol is ambiguous")
-    XCTAssertEqual(router.route("¥ to INR"), .conversation, "The yen/yuan symbol is ambiguous")
+    XCTAssertEqual(
+      router.route("¥ to INR"),
+      .task(.liveInformation(.currencyClarification(
+        "Does ¥ mean Japanese yen (JPY) or Chinese yuan (CNY)?"
+      )))
+    )
   }
 
   func testValidDailyReferenceRateIsValidated() async throws {
@@ -112,7 +122,7 @@ final class CurrencyExchangeProviderTests: XCTestCase {
       .init(.usd, .inr): 83, .init(.inr, .usd): Decimal(string: "0.012")!,
       .init(.usd, .gbp): Decimal(string: "0.75")!, .init(.gbp, .inr): 110,
       .init(.jpy, .inr): Decimal(string: "0.56")!, .init(.eur, .usd): Decimal(string: "1.1")!,
-      .init(.eur, .jpy): 170
+      .init(.eur, .jpy): 170, .init(.eur, .gbp): Decimal(string: "0.86")!
     ]
     let service = DefaultLiveInformationProvider(
       marketProvider: EmptyMarketProvider(),
@@ -121,23 +131,28 @@ final class CurrencyExchangeProviderTests: XCTestCase {
       weatherProvider: EmptyWeatherProvider()
     )
     let cases: [(String, String)] = [
-      ("USD to INR", "USD → INR: ₹83.00"),
-      ("INR to USD", "INR → USD: $0.012"),
-      ("USD to GBP", "USD → GBP: £0.75"),
-      ("GBP to INR", "GBP → INR: ₹110.00"),
-      ("JPY to INR", "JPY → INR: ₹0.56"),
-      ("EUR to USD", "EUR → USD: $1.10"),
+      ("USD to INR", "1 USD ≈ ₹83.00"),
+      ("INR to USD", "₹1 ≈ $0.012"),
+      ("USD to GBP", "1 USD ≈ £0.75"),
+      ("GBP to INR", "£1 ≈ ₹110.00"),
+      ("JPY to INR", "¥1 ≈ ₹0.56"),
+      ("EUR to USD", "€1 ≈ $1.10"),
       ("100 USD in INR", "100 USD ≈ ₹8,300.00"),
-      ("5000 INR in USD", "5000 INR ≈ $60.00"),
-      ("100 EUR in JPY", "100 EUR ≈ ¥17,000.00")
+      ("What is 1 USD in INR?", "1 USD ≈ ₹83.00"),
+      ("5000 INR in USD", "₹5000 ≈ $60.00"),
+      ("100 EUR in JPY", "€100 ≈ ¥17,000.00"),
+      ("$1 in ₹", "$1 ≈ ₹83.00"),
+      ("100 EUR in GBP", "€100 ≈ £86.00"),
+      ("¥1000 in ₹", "¥1000 ≈ ₹560.00")
     ]
-    for (prompt, prefix) in cases {
+    for (prompt, expected) in cases {
       guard case .task(.liveInformation(let request)) = IntentRouter().route(prompt) else {
         return XCTFail("Expected FX request for \(prompt)")
       }
       let result = try await service.fetch(request).get()
-      XCTAssertTrue(result.responseText.hasPrefix(prefix), result.responseText)
-      XCTAssertTrue(result.responseText.contains("daily reference"))
+      XCTAssertEqual(result.responseText, expected, prompt)
+      XCTAssertFalse(result.responseText.contains("ExchangeRate-API"), prompt)
+      XCTAssertEqual(result.sources, ["ExchangeRate-API"])
     }
   }
 
@@ -157,9 +172,30 @@ final class CurrencyExchangeProviderTests: XCTestCase {
 
   func testLiveCurrencyProviderWhenEnabled() async throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["COVE_RUN_LIVE_INFORMATION_TEST"] == "1")
-    let result = try await ExchangeRateAPIProvider().latestRate(base: .usd, quote: .inr).get()
-    XCTAssertGreaterThan(result.rate, 0)
-    XCTAssertEqual(result.freshness, .dailyReference)
+    let service = DefaultLiveInformationProvider(
+      marketProvider: EmptyMarketProvider(),
+      currencyProvider: ExchangeRateAPIProvider(),
+      locationResolver: EmptyLocationResolver(),
+      weatherProvider: EmptyWeatherProvider()
+    )
+    let cases = [
+      ("$1 in ₹", #"^\$1 ≈ ₹[0-9,.]+$"#),
+      ("1 USD in INR", #"^1 USD ≈ ₹[0-9,.]+$"#),
+      ("100 EUR in GBP", #"^€100 ≈ £[0-9,.]+$"#)
+    ]
+
+    for (prompt, pattern) in cases {
+      guard case .task(.liveInformation(let request)) = IntentRouter().route(prompt) else {
+        return XCTFail("Expected live currency request for \(prompt)")
+      }
+      let result = try await service.fetch(request).get()
+      XCTAssertNotNil(
+        result.responseText.range(of: pattern, options: .regularExpression),
+        result.responseText
+      )
+      XCTAssertFalse(result.responseText.contains("ExchangeRate-API"), result.responseText)
+      XCTAssertEqual(result.sources, ["ExchangeRate-API"])
+    }
   }
 
   private func provider(

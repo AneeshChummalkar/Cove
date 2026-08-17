@@ -2,7 +2,7 @@ import Foundation
 
 enum ActionSafetyDecision: Equatable {
   case allow
-  case allowWithExecutorConfirmation
+  case requireConfirmation(ConfirmationRequest)
   case deny(String)
 }
 
@@ -11,7 +11,8 @@ enum ActionSafetyDecision: Equatable {
 struct ActionSafetyPolicy {
   func evaluate(_ task: TaskType) -> ActionSafetyDecision {
     switch task {
-    case .calculation, .systemControl, .confirmFileOperation, .liveInformation:
+    case .calculation, .systemControl, .confirmFileOperation, .liveInformation,
+         .clarification:
       return .allow
     case .openApp(let target):
       let normalized = target.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -28,15 +29,79 @@ struct ActionSafetyPolicy {
             normalized.rangeOfCharacter(from: .controlCharacters) == nil else {
         return .deny("That application isn't safe to quit.")
       }
-      return .allow
+      return .requireConfirmation(.init(
+        action: .quitApplication(normalized),
+        title: "Quit \(normalized)?",
+        summary: "Unsaved changes in \(normalized) may be lost.",
+        affectedTarget: normalized,
+        classification: .highImpact,
+        primaryActionLabel: "Quit"
+      ))
+    case .restartCove:
+      return .requireConfirmation(.init(
+        action: .restartCove,
+        title: "Restart Cove?",
+        summary: "Cove will close and relaunch.",
+        affectedTarget: "Cove",
+        classification: .highImpact,
+        primaryActionLabel: "Restart"
+      ))
+    case .restartMac:
+      return .requireConfirmation(.init(
+        action: .restartMac,
+        title: "Restart Mac?",
+        summary: "Open applications will be asked to quit.",
+        affectedTarget: "Mac",
+        classification: .highImpact,
+        primaryActionLabel: "Restart"
+      ))
+    case .shutdownMac:
+      return .requireConfirmation(.init(
+        action: .shutdownMac,
+        title: "Shut down Mac?",
+        summary: "Open applications will be asked to quit.",
+        affectedTarget: "Mac",
+        classification: .highImpact,
+        primaryActionLabel: "Shut Down"
+      ))
+    case .sleepMac:
+      return .requireConfirmation(.init(
+        action: .sleepMac,
+        title: "Put Mac to sleep?",
+        affectedTarget: "Mac",
+        classification: .sensitive,
+        primaryActionLabel: "Sleep"
+      ))
+    case .logOutMac:
+      return .requireConfirmation(.init(
+        action: .logOutMac,
+        title: "Log out?",
+        summary: "Open applications will be asked to quit.",
+        affectedTarget: "Current macOS user",
+        classification: .highImpact,
+        primaryActionLabel: "Log Out"
+      ))
+    case .lockMac:
+      return .requireConfirmation(.init(
+        action: .lockMac,
+        title: "Lock Mac?",
+        affectedTarget: "Mac",
+        classification: .sensitive,
+        primaryActionLabel: "Lock"
+      ))
     case .fileOperation(let operation):
       guard operationArguments(operation).allSatisfy(isSafeLocalItemName) else {
         return .deny("That file or folder request isn't safe to execute.")
       }
-      if case .delete = operation {
-        // FileOperationExecutor stages the operation and waits for the existing
-        // native Cove confirmation flow before moving anything to Trash.
-        return .allowWithExecutorConfirmation
+      if case .delete(let name, _) = operation {
+        return .requireConfirmation(.init(
+          action: .deleteItem(name),
+          title: "Delete \(name)?",
+          summary: "This item will be moved to Trash.",
+          affectedTarget: name,
+          classification: .destructive,
+          primaryActionLabel: "Delete"
+        ))
       }
       return .allow
     }
