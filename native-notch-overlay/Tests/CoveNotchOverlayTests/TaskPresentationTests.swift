@@ -133,7 +133,9 @@ final class TaskPresentationTests: XCTestCase {
     presentation.present(.fileOperation(.createFolder("Projects")))
     XCTAssertEqual(presentation.activityKind, .systemAction)
 
-    presentation.present(.weather)
+    presentation.present(.liveInformation(.weather(
+      .init(location: nil, period: .current, metric: .summary)
+    )))
     XCTAssertEqual(presentation.activityKind, .search)
 
     presentation.present(.openApp("Search Cove documentation"))
@@ -220,4 +222,60 @@ final class TaskPresentationTests: XCTestCase {
     try? await Task.sleep(nanoseconds: 120_000_000)
     XCTAssertEqual(presentation.state, .idle)
   }
+
+  @MainActor
+  func testLiveInformationUsesReadableInformationalDwell() async {
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(
+        log: { _ in },
+        liveInformationProvider: PresentationLiveProvider(
+          result: .success(.init(
+            responseText: "BTC: $63,414.00", sources: ["Gold API"], timestamp: Date()
+          ))
+        )
+      ),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
+      minimumExecutionDurationNanoseconds: 1_000_000,
+      resultDisplayDurationNanoseconds: 5_000_000,
+      informationalResultDisplayDurationNanoseconds: 80_000_000
+    )
+
+    presentation.present(.liveInformation(.market(.init(
+      resolution: .instrument(.bitcoin), targetCurrency: .usd
+    ))))
+    try? await Task.sleep(nanoseconds: 15_000_000)
+    XCTAssertEqual(presentation.state, .success("BTC: $63,414.00"))
+
+    try? await Task.sleep(nanoseconds: 25_000_000)
+    XCTAssertEqual(
+      presentation.state, .success("BTC: $63,414.00"),
+      "Live information must remain visible beyond the ordinary task dwell"
+    )
+
+    try? await Task.sleep(nanoseconds: 70_000_000)
+    XCTAssertEqual(presentation.state, .idle)
+  }
+
+  @MainActor
+  func testActionTimingDoesNotUseInformationalDwell() async {
+    let presentation = TaskPresentationViewModel(
+      executor: TaskExecutor(
+        log: { _ in },
+        systemControlResolver: { _ in .status("Brightness 60%.") }
+      ),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
+      minimumExecutionDurationNanoseconds: 1_000_000,
+      resultDisplayDurationNanoseconds: 10_000_000,
+      informationalResultDisplayDurationNanoseconds: 200_000_000
+    )
+    presentation.present(.systemControl(.brightness(.set(60))))
+    try? await Task.sleep(nanoseconds: 35_000_000)
+    XCTAssertEqual(presentation.state, .idle)
+  }
+}
+
+private struct PresentationLiveProvider: LiveInformationProviding {
+  let result: Result<LiveInformationResult, LiveInformationProviderError>
+  func fetch(_ request: LiveInformationRequest) async
+    -> Result<LiveInformationResult, LiveInformationProviderError> { result }
 }

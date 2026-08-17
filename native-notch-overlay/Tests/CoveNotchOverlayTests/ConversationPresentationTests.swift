@@ -235,7 +235,7 @@ final class ConversationPresentationTests: XCTestCase {
   @MainActor
   func testUnavailableProviderFailureIsShortAndActionable() async {
     let viewModel = ConversationViewModel(
-      request: { _ in throw AIServiceError.notImplemented(provider: .local) },
+      request: { _ in throw AIServiceError.notImplemented(provider: .ollama) },
       minimumThinkingDurationNanoseconds: 1_000_000,
       responseDisplayDuration: { _ in 1_000_000 },
       failureDisplayDurationNanoseconds: 100_000_000
@@ -247,6 +247,30 @@ final class ConversationPresentationTests: XCTestCase {
     XCTAssertEqual(
       viewModel.state,
       .failure("Ollama isn’t available yet. Choose another provider in Settings.")
+    )
+  }
+
+  @MainActor
+  func testUnavailableCoveLocalShowsHonestRuntimeCondition() async {
+    let viewModel = ConversationViewModel(
+      request: { _ in
+        throw AIServiceError.provider(
+          provider: .coveLocal,
+          kind: .unavailable,
+          message: "Turn on Apple Intelligence in System Settings to use Cove Local."
+        )
+      },
+      minimumThinkingDurationNanoseconds: 0,
+      responseDisplayDuration: { _ in 10_000_000 },
+      failureDisplayDurationNanoseconds: 10_000_000
+    )
+
+    viewModel.sendMessage("Hi")
+    try? await Task.sleep(nanoseconds: 2_000_000)
+
+    XCTAssertEqual(
+      viewModel.state,
+      .failure("Turn on Apple Intelligence in System Settings to use Cove Local.")
     )
   }
 }

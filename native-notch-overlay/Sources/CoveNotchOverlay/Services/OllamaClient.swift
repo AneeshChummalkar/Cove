@@ -44,16 +44,16 @@ final class OllamaClient {
     } catch let error as JSONHTTPClientError {
       throw AIServiceError.from(
         error,
-        provider: .local,
+        provider: .ollama,
         apiMessage: Self.apiMessage(from: error)
       )
     } catch {
-      throw AIServiceError.provider(provider: .local, kind: .invalidResponse)
+      throw AIServiceError.provider(provider: .ollama, kind: .invalidResponse)
     }
 
     let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedOutput.isEmpty else {
-      throw AIServiceError.provider(provider: .local, kind: .emptyResponse)
+      throw AIServiceError.provider(provider: .ollama, kind: .emptyResponse)
     }
     return trimmedOutput
   }
@@ -87,7 +87,7 @@ final class OllamaClient {
       let output = response.message.content
         .trimmingCharacters(in: .whitespacesAndNewlines)
       guard !output.isEmpty else {
-        throw AIServiceError.provider(provider: .local, kind: .emptyResponse)
+        throw AIServiceError.provider(provider: .ollama, kind: .emptyResponse)
       }
       return output
     } catch let error as AIServiceError {
@@ -95,7 +95,7 @@ final class OllamaClient {
     } catch let error as JSONHTTPClientError {
       throw AIServiceError.from(
         error,
-        provider: .local,
+        provider: .ollama,
         apiMessage: Self.apiMessage(from: error)
       )
     }

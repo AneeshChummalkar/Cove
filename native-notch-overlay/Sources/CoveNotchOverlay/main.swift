@@ -163,6 +163,10 @@ final class CapsuleView: NSView {
   }
 
   private func buildView() {
+    promptSubmissionCoordinator.onLocalActionPresentationStarted = { [weak self] in
+      CoveViewModel.shared.returnToIdle()
+      self?.onTaskPresentationStarted?()
+    }
     taskPresentationViewModel.onPresentationFinished = { [weak self] in
       self?.onTaskPresentationFinished?()
     }

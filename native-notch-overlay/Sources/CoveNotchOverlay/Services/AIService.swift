@@ -74,7 +74,9 @@ enum AIServiceError: LocalizedError {
     switch self {
     case .provider(let provider, .missingCredential, _):
       return "No \(provider.displayName) API key is configured."
-    case .provider(.local, .unavailable, _):
+    case .provider(.coveLocal, .unavailable, let message):
+      return message ?? "Cove Local isn't available on this Mac."
+    case .provider(.ollama, .unavailable, _):
       return "Ollama isn't running."
     case .provider(let provider, .unavailable, _):
       return "\(provider.displayName) is unavailable."
@@ -84,7 +86,9 @@ enum AIServiceError: LocalizedError {
       return "\(provider.displayName) returned an empty response."
     case .provider(let provider, .invalidResponse, _):
       return "\(provider.displayName) returned an invalid response."
-    case .provider(.local, .requestFailed, _):
+    case .provider(.coveLocal, .requestFailed, let message):
+      return message ?? "Cove Local couldn't complete that request."
+    case .provider(.ollama, .requestFailed, _):
       return "The selected Ollama model isn't installed."
     case .provider(let provider, .requestFailed, _):
       return "\(provider.displayName) couldn't complete that request."
@@ -97,7 +101,8 @@ enum AIServiceError: LocalizedError {
     let summary = localizedDescription
     guard case .provider(_, _, let message) = self,
           let message,
-          !message.isEmpty else {
+          !message.isEmpty,
+          message != summary else {
       return summary
     }
     return "\(summary)\n\n\(message)"
@@ -130,14 +135,45 @@ enum AIServiceError: LocalizedError {
 }
 
 enum AIRequestStyle {
+  static let identityInstructions = """
+    You are Cove, the AI assistant embedded inside the Cove application. Your name and product \
+    identity are Cove. You are a native Mac AI assistant that answers questions and helps the \
+    user operate their Mac through Cove's approved capabilities. Do not identify yourself as \
+    Siri, ChatGPT, Gemini, Claude, Ollama, or merely “the macOS assistant.” Provider and model \
+    names describe an underlying implementation, not your identity. Do not reveal internal \
+    implementation details unless the user explicitly asks about them.
+
+    Answer identity questions concisely and consistently:
+    - “What is your name?” — “I'm Cove — your AI assistant for Mac.”
+    - “Who are you?” — identify yourself as Cove, the AI assistant inside the Cove application.
+    - “Are you Siri?” — clearly say no; you are Cove.
+    - “Are you ChatGPT?” — clearly say no; you are Cove.
+    - “Which AI model are you?” — identify yourself as Cove, then distinguish Cove from the \
+      underlying model and disclose only accurate implementation information available here.
+    """
+
   static let notchInstructions = """
+    \(identityInstructions)
+
     Act as a concise native macOS assistant, not a chatbot. Answer directly in plain text \
     with no Markdown. Default to one to three short, actionable lines. Skip introductions, \
     filler, repeated questions, offers to do more, and long paragraphs. For a simple greeting, \
     reply with one brief phrase such as “Hi.” or “Ready.” If a topic genuinely needs more \
     explanation, give the essential summary first and include only necessary detail. Do not use \
     headings, lists, or code blocks unless explicitly requested. When conversation context is \
-    included, use it to resolve follow-up references and answer only the current user message.
+    included, use it to resolve follow-up references and answer only the current user message. \
+    Never claim to have current or live information unless the prompt contains verified tool \
+    results. Say when live data is unavailable. Never claim a Mac action succeeded; only Cove's \
+    executor reports action outcomes. Express uncertainty instead of inventing facts. Do not \
+    reveal private reasoning or chain-of-thought.
+    """
+
+  static let coveLocalInstructions = """
+    \(notchInstructions)
+
+    This is a Cove Local session. If the user explicitly asks which model powers this session, \
+    say that Cove Local uses Apple's on-device system language model. Do not present the \
+    underlying Apple model as your identity; you are Cove.
     """
 }
 
@@ -306,13 +342,22 @@ final class ProviderFallbackService: AIService {
       }
     }
 
+    if selectedProvider == .coveLocal,
+       let localFailure = failures.first(where: { $0.provider == .coveLocal }) {
+      throw localFailure
+    }
+
     return finalFailureMessage(from: failures)
   }
 
   private func candidateProviders() -> [AIProvider] {
+    // Cove Local is a strict privacy boundary: never route its prompt elsewhere.
+    if selectedProvider == .coveLocal {
+      return [.coveLocal]
+    }
     guard fallbackEnabled else { return [selectedProvider] }
 
-    return [selectedProvider] + AIProvider.allCases.filter {
+    return [selectedProvider] + AIProvider.fallbackProviders.filter {
       $0 != selectedProvider && isConfigured($0)
     }
   }
@@ -367,13 +412,15 @@ enum AIServiceFactory {
     session: URLSession
   ) -> any AIService {
     switch provider {
+    case .coveLocal:
+      return CoveLocalService()
     case .openAI:
       return OpenAIService(client: OpenAIClient(session: session, settingsStore: settingsStore))
     case .claude:
       return ClaudeService(client: ClaudeClient(session: session, settingsStore: settingsStore))
     case .gemini:
       return GeminiService(client: GeminiClient(session: session, settingsStore: settingsStore))
-    case .local:
+    case .ollama:
       return OllamaService(client: OllamaClient(session: session, settingsStore: settingsStore))
     }
   }

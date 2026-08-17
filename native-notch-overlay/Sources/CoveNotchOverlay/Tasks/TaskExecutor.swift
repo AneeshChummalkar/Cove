@@ -8,33 +8,60 @@ import IOKit.graphics
 struct TaskExecutor {
   private let log: (String) -> Void
   private let openResolver: (String) -> TaskResult
+  private let quitResolver: (String) -> TaskResult
   private let fileOperationExecutor: FileOperationExecutor
   private let systemControlResolver: (SystemControlCommand) -> TaskResult
+  private let calculator: DeterministicCalculator
+  private let liveInformationProvider: any LiveInformationProviding
+  private let safetyPolicy: ActionSafetyPolicy
 
   init(
     log: @escaping (String) -> Void = { print($0) },
     openResolver: @escaping (String) -> TaskResult = {
       UniversalOpenResolver.live().resolveAndOpen($0)
     },
+    quitResolver: @escaping (String) -> TaskResult = {
+      ApplicationQuitResolver().resolveAndQuit($0)
+    },
     fileOperationExecutor: FileOperationExecutor = FileOperationExecutor(),
     systemControlResolver: @escaping (SystemControlCommand) -> TaskResult = {
       NativeSystemControlExecutor().execute($0)
-    }
+    },
+    calculator: DeterministicCalculator = DeterministicCalculator(),
+    liveInformationProvider: any LiveInformationProviding = DefaultLiveInformationProvider(),
+    safetyPolicy: ActionSafetyPolicy = ActionSafetyPolicy()
   ) {
     self.log = log
     self.openResolver = openResolver
+    self.quitResolver = quitResolver
     self.fileOperationExecutor = fileOperationExecutor
     self.systemControlResolver = systemControlResolver
+    self.calculator = calculator
+    self.liveInformationProvider = liveInformationProvider
+    self.safetyPolicy = safetyPolicy
   }
 
-  func execute(_ task: TaskType) -> TaskResult {
+  func execute(_ task: TaskType) async -> TaskResult {
+    if case .deny(let message) = safetyPolicy.evaluate(task) {
+      log("Blocked unsafe task: \(task)")
+      return .error(message)
+    }
+
     switch task {
-    case .weather:
-      log("Executing Weather Task")
-      return .status("Preparing weather…")
+    case .calculation(let expression):
+      log("Executing Calculation(\(expression))")
+      switch calculator.calculate(expression) {
+      case .success(let result):
+        return .status(result)
+      case .failure(let error):
+        return .error(error.localizedDescription)
+      }
     case .openApp(let appName):
       log("Executing OpenApp(\(appName))")
       return openResolver(appName)
+    case .quitApp(let appName):
+      log("Executing QuitApp(\(appName))")
+      return quitResolver(appName)
     case .fileOperation(let operation):
       log("Executing FileOperation(\(operation))")
       return fileOperationExecutor.execute(operation)
@@ -44,7 +71,19 @@ struct TaskExecutor {
     case .systemControl(let command):
       log("Executing SystemControl(\(command))")
       return systemControlResolver(command)
+    case .liveInformation(let request):
+      log("Executing LiveInformation(\(request.logDescription))")
+      switch await liveInformationProvider.fetch(request) {
+      case .success(let result):
+        return .status(result.responseText)
+      case .failure(let error):
+        return .error(error.userMessage)
+      }
     }
+  }
+
+  func executeGrounded(_ task: TaskType) async -> GroundedActionOutcome {
+    GroundedActionOutcome(task: task, executorResult: await execute(task))
   }
 }
 

@@ -6,12 +6,22 @@ enum CoveIntent: Equatable {
   case conversation
 }
 
+enum CoveCapability: Equatable {
+  case conversation
+  case calculation(String)
+  case macAction(TaskType)
+  case macActions([TaskType])
+  case liveInformation(LiveInformationRequest)
+}
+
 enum TaskType: Equatable {
-  case weather
+  case calculation(String)
   case openApp(String)
+  case quitApp(String)
   case fileOperation(FileOperation)
   case confirmFileOperation
   case systemControl(SystemControlCommand)
+  case liveInformation(LiveInformationRequest)
 }
 
 enum SystemControlCommand: Equatable {
@@ -34,9 +44,31 @@ enum LevelAdjustment: Equatable {
 }
 
 struct IntentRouter {
+  private let calculator = DeterministicCalculator()
+  private let liveInformationClassifier = LiveInformationClassifier()
+
   func route(_ input: String) -> CoveIntent {
-    if let compoundOpenIntent = compoundOpenIntent(in: input) {
-      return compoundOpenIntent
+    switch classifyCapability(for: input) {
+    case .conversation:
+      return .conversation
+    case .calculation(let expression):
+      return .task(.calculation(expression))
+    case .macAction(let task):
+      return .task(task)
+    case .macActions(let tasks):
+      return .tasks(tasks)
+    case .liveInformation(let request):
+      return .task(.liveInformation(request))
+    }
+  }
+
+  func classifyCapability(for input: String) -> CoveCapability {
+    capability(for: routeByDeterministicPriority(input))
+  }
+
+  private func routeByDeterministicPriority(_ input: String) -> CoveIntent {
+    if let compoundApplicationIntent = compoundApplicationIntent(in: input) {
+      return compoundApplicationIntent
     }
 
     let commandInputs = input
@@ -72,13 +104,30 @@ struct IntentRouter {
     return routeSingleCommand(input)
   }
 
-  private func compoundOpenIntent(in input: String) -> CoveIntent? {
+  private func capability(for intent: CoveIntent) -> CoveCapability {
+    switch intent {
+    case .conversation:
+      return .conversation
+    case .tasks(let tasks):
+      return .macActions(tasks)
+    case .task(.calculation(let expression)):
+      return .calculation(expression)
+    case .task(.liveInformation(let request)):
+      return .liveInformation(request)
+    case .task(let task):
+      return .macAction(task)
+    }
+  }
+
+  private func compoundApplicationIntent(in input: String) -> CoveIntent? {
     let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedInput = trimmedInput.lowercased()
-    guard let command = ["open ", "launch "].first(where: normalizedInput.hasPrefix)
+    guard let command = ApplicationCommand.prefixes.first(where: normalizedInput.hasPrefix)
     else {
       return nil
     }
+
+    let action = ApplicationCommand(command)
 
     let targetsInput = String(trimmedInput.dropFirst(command.count))
       .replacingOccurrences(
@@ -95,16 +144,20 @@ struct IntentRouter {
       .components(separatedBy: "\n")
       .map { target in
         var target = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["open ", "launch "] where target.lowercased().hasPrefix(prefix) {
+        var targetAction = action
+        for prefix in ApplicationCommand.prefixes where target.lowercased().hasPrefix(prefix) {
+          targetAction = ApplicationCommand(prefix)
           target = target.dropFirst(prefix.count)
             .trimmingCharacters(in: .whitespacesAndNewlines)
           break
         }
-        return target
+        return (action: targetAction, name: target)
       }
 
-    guard targets.count > 1, targets.allSatisfy({ !$0.isEmpty }) else { return nil }
-    return .tasks(targets.map { .openApp($0.localizedCapitalized) })
+    guard targets.count > 1, targets.allSatisfy({ !$0.name.isEmpty }) else { return nil }
+    return .tasks(targets.map {
+      $0.action.task(for: applicationName(from: $0.name))
+    })
   }
 
   private func commandPrefix(in input: String) -> String? {
@@ -112,7 +165,7 @@ struct IntentRouter {
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
 
-    return ["open", "launch", "play", "search"].first {
+    return ["open", "launch", "start", "quit", "close", "exit", "stop", "play", "search"].first {
       normalizedInput.hasPrefix("\($0) ")
     }
   }
@@ -125,14 +178,12 @@ struct IntentRouter {
       return .task(.systemControl(systemControl))
     }
 
-    for command in ["open ", "launch "] where normalizedInput.hasPrefix(command) {
-      let appName = normalizedInput
-        .dropFirst(command.count)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+    if let applicationTask = applicationTask(in: trimmedInput) {
+      return .task(applicationTask)
+    }
 
-      if !appName.isEmpty {
-        return .task(.openApp(appName.localizedCapitalized))
-      }
+    if calculator.isCalculationRequest(trimmedInput) {
+      return .task(.calculation(trimmedInput))
     }
 
     for command in ["play ", "search "] where normalizedInput.hasPrefix(command) {
@@ -152,8 +203,30 @@ struct IntentRouter {
       return .task(.fileOperation(operation))
     }
 
-    let words = normalizedInput.split { !$0.isLetter }
-    return words.contains("weather") ? .task(.weather) : .conversation
+    if let liveInformation = liveInformationClassifier.classify(trimmedInput) {
+      return .task(.liveInformation(liveInformation))
+    }
+
+    return .conversation
+  }
+
+  private func applicationTask(in input: String) -> TaskType? {
+    let normalizedInput = input.lowercased()
+    guard let prefix = ApplicationCommand.prefixes.first(where: normalizedInput.hasPrefix)
+    else {
+      return nil
+    }
+
+    let target = input.dropFirst(prefix.count)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !target.isEmpty else { return nil }
+    return ApplicationCommand(prefix).task(for: applicationName(from: target))
+  }
+
+  private func applicationName(from target: String) -> String {
+    target
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+      .localizedCapitalized
   }
 
   private func systemControlCommand(in input: String) -> SystemControlCommand? {
@@ -265,16 +338,48 @@ private extension CoveIntent {
 private extension TaskType {
   var logDescription: String {
     switch self {
-    case .weather:
-      return "weather"
+    case .calculation(let expression):
+      return "calculation(\(expression))"
     case .openApp(let appName):
       return "openApp(\(appName))"
+    case .quitApp(let appName):
+      return "quitApp(\(appName))"
     case .fileOperation(let operation):
       return "fileOperation(\(operation))"
     case .confirmFileOperation:
       return "confirmFileOperation"
     case .systemControl(let command):
       return "systemControl(\(command))"
+    case .liveInformation(let request):
+      return "liveInformation(\(request.logDescription))"
+    }
+  }
+}
+
+private enum ApplicationCommand {
+  case open
+  case quit
+
+  static let prefixes = [
+    "open ", "launch ", "start ",
+    "quit ", "close ", "exit ", "stop "
+  ]
+
+  init(_ prefix: String) {
+    switch prefix.trimmingCharacters(in: .whitespacesAndNewlines) {
+    case "quit", "close", "exit", "stop":
+      self = .quit
+    default:
+      self = .open
+    }
+  }
+
+  func task(for applicationName: String) -> TaskType {
+    switch self {
+    case .open:
+      return .openApp(applicationName)
+    case .quit:
+      return .quitApp(applicationName)
     }
   }
 }

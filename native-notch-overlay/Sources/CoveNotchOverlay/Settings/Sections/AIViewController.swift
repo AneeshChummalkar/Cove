@@ -14,11 +14,11 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
   override func buildContent() {
     let providerCard = SettingsCard(title: "Provider")
     let providerSelector = PillSegmentedControl(
-      items: ["OpenAI", "Claude", "Gemini", "Local (Ollama)"],
+      items: AIProvider.allCases.map(\.displayName),
       selectedIndex: selectedProviderIndex
     )
     providerSelector.onChange = { [weak self] index in
-      let providers: [AIProvider] = [.openAI, .claude, .gemini, .local]
+      let providers = AIProvider.allCases
       guard providers.indices.contains(index) else { return }
       self?.saveAPIKey(for: SettingsStore.shared.aiProvider)
       SettingsStore.shared.aiProvider = providers[index]
@@ -107,15 +107,20 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     let selectedModel = selectedModelRawValue(for: provider)
     modelPopup.selectItem(at: models.firstIndex { $0.rawValue == selectedModel } ?? 0)
     apiKeyField.stringValue = apiKey(for: provider) ?? ""
+    apiKeyField.isEnabled = provider != .coveLocal
+    apiKeyField.placeholderString = provider == .coveLocal
+      ? "Not required"
+      : "Enter API key"
     updateTestConnectionButton()
   }
 
   private func saveAPIKey(for provider: AIProvider) {
     switch provider {
+    case .coveLocal: break
     case .openAI: SettingsStore.shared.openAIAPIKey = apiKeyField.stringValue
     case .claude: SettingsStore.shared.claudeAPIKey = apiKeyField.stringValue
     case .gemini: SettingsStore.shared.geminiAPIKey = apiKeyField.stringValue
-    case .local: SettingsStore.shared.ollamaAPIKey = apiKeyField.stringValue
+    case .ollama: SettingsStore.shared.ollamaAPIKey = apiKeyField.stringValue
     }
   }
 
@@ -125,13 +130,15 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     guard models.indices.contains(modelPopup.indexOfSelectedItem) else { return }
     let rawValue = models[modelPopup.indexOfSelectedItem].rawValue
     switch provider {
+    case .coveLocal:
+      break
     case .openAI:
       if let model = OpenAIModel(rawValue: rawValue) { SettingsStore.shared.openAIModel = model }
     case .claude:
       if let model = ClaudeModel(rawValue: rawValue) { SettingsStore.shared.claudeModel = model }
     case .gemini:
       if let model = GeminiModel(rawValue: rawValue) { SettingsStore.shared.geminiModel = model }
-    case .local:
+    case .ollama:
       if let model = OllamaModel(rawValue: rawValue) { SettingsStore.shared.ollamaModel = model }
     }
   }
@@ -244,29 +251,35 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     let hasAPIKey = !apiKeyField.stringValue
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .isEmpty
-    let isLocal = SettingsStore.shared.aiProvider == .local
-    testConnectionButton.isEnabled = (isLocal || hasAPIKey) && !isTestingConnection
+    let doesNotRequireKey: Set<AIProvider> = [.coveLocal, .ollama]
+    testConnectionButton.isEnabled = (
+      doesNotRequireKey.contains(SettingsStore.shared.aiProvider) || hasAPIKey
+    ) && !isTestingConnection
   }
 
   private func models(for provider: AIProvider) -> [(rawValue: String, displayName: String)] {
     switch provider {
+    case .coveLocal:
+      let model = CoveLocalModelRegistry.appleSystemModel
+      return [(model.id, "Automatic (\(model.displayName))")]
     case .openAI:
       return OpenAIModel.allCases.map { ($0.rawValue, $0.displayName) }
     case .claude:
       return ClaudeModel.allCases.map { ($0.rawValue, $0.displayName) }
     case .gemini:
       return GeminiModel.allCases.map { ($0.rawValue, $0.displayName) }
-    case .local:
+    case .ollama:
       return OllamaModel.allCases.map { ($0.rawValue, $0.displayName) }
     }
   }
 
   private func selectedModelRawValue(for provider: AIProvider) -> String {
     switch provider {
+    case .coveLocal: return CoveLocalModelRegistry.appleSystemModel.id
     case .openAI: return SettingsStore.shared.openAIModel.rawValue
     case .claude: return SettingsStore.shared.claudeModel.rawValue
     case .gemini: return SettingsStore.shared.geminiModel.rawValue
-    case .local: return SettingsStore.shared.ollamaModel.rawValue
+    case .ollama: return SettingsStore.shared.ollamaModel.rawValue
     }
   }
 
@@ -278,10 +291,11 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
 
   private func apiKey(for provider: AIProvider) -> String? {
     switch provider {
+    case .coveLocal: return nil
     case .openAI: return SettingsStore.shared.openAIAPIKey
     case .claude: return SettingsStore.shared.claudeAPIKey
     case .gemini: return SettingsStore.shared.geminiAPIKey
-    case .local: return SettingsStore.shared.ollamaAPIKey
+    case .ollama: return SettingsStore.shared.ollamaAPIKey
     }
   }
 
@@ -300,11 +314,6 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
   }
 
   private var selectedProviderIndex: Int {
-    switch SettingsStore.shared.aiProvider {
-    case .openAI: return 0
-    case .claude: return 1
-    case .gemini: return 2
-    case .local: return 3
-    }
+    AIProvider.allCases.firstIndex(of: SettingsStore.shared.aiProvider) ?? 0
   }
 }

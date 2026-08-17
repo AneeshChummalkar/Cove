@@ -2,17 +2,47 @@ import XCTest
 @testable import CoveNotchOverlay
 
 final class TaskExecutorTests: XCTestCase {
-  func testWeatherTaskLogsExecutionAndReturnsStatus() {
-    var logs: [String] = []
-    let executor = TaskExecutor(log: { logs.append($0) })
+  func testSafetyPolicyBlocksMalformedOpenTargetsBeforeExecutor() async {
+    var resolverWasCalled = false
+    let resolvedResult = await TaskExecutor(
+      log: { _ in },
+      openResolver: { _ in
+        resolverWasCalled = true
+        return .status("Should not run")
+      }
+    ).execute(.openApp("Safari\n\u{0000}unsafe"))
 
-    let result = executor.execute(.weather)
-
-    XCTAssertEqual(result, .status("Preparing weather…"))
-    XCTAssertEqual(logs, ["Executing Weather Task"])
+    XCTAssertEqual(resolvedResult, .error("That application or destination isn't safe to open."))
+    XCTAssertFalse(resolverWasCalled)
   }
 
-  func testApplicationLaunchSuccessReturnsOpenedStatus() {
+  func testGroundedOutcomeUsesExecutorFailureNotClaimedSuccess() async {
+    let outcome = await TaskExecutor(
+      log: { _ in },
+      openResolver: { _ in .error("Safari couldn't be opened.") }
+    ).executeGrounded(.openApp("Safari"))
+
+    XCTAssertEqual(outcome.response, "Safari couldn't be opened.")
+    XCTAssertEqual(outcome.executorResult, .error("Safari couldn't be opened."))
+  }
+
+  func testLiveWeatherWithoutProviderReturnsHonestUnavailableResult() async {
+    var logs: [String] = []
+    let executor = TaskExecutor(
+      log: { logs.append($0) },
+      liveInformationProvider: StubLiveInformationProvider(result: .failure(.unsupportedAsset))
+    )
+    let request = LiveInformationRequest.weather(
+      .init(location: nil, period: .current, metric: .summary)
+    )
+
+    let result = await executor.execute(.liveInformation(request))
+
+    XCTAssertEqual(result, .error("I don't have live data for that asset yet."))
+    XCTAssertEqual(logs, ["Executing LiveInformation(weather(locationProvided:false,summary))"])
+  }
+
+  func testApplicationLaunchSuccessReturnsOpenedStatus() async {
     var logs: [String] = []
     var launchedApplications: [String] = []
     let executor = TaskExecutor(
@@ -23,14 +53,14 @@ final class TaskExecutorTests: XCTestCase {
       }
     )
 
-    let result = executor.execute(.openApp("Spotify"))
+    let result = await executor.execute(.openApp("Spotify"))
 
     XCTAssertEqual(result, .status("Spotify Opened"))
     XCTAssertEqual(launchedApplications, ["Spotify"])
     XCTAssertEqual(logs, ["Executing OpenApp(Spotify)"])
   }
 
-  func testApplicationLaunchFailureReturnsError() {
+  func testApplicationLaunchFailureReturnsError() async {
     let executor = TaskExecutor(
       log: { _ in },
       openResolver: { _ in
@@ -38,7 +68,7 @@ final class TaskExecutorTests: XCTestCase {
       }
     )
 
-    let result = executor.execute(.openApp("Missing App"))
+    let result = await executor.execute(.openApp("Missing App"))
 
     XCTAssertEqual(
       result,
@@ -46,7 +76,7 @@ final class TaskExecutorTests: XCTestCase {
     )
   }
 
-  func testEveryApplicationUsesGenericLauncher() {
+  func testEveryApplicationUsesGenericLauncher() async {
     var logs: [String] = []
     var launchedApplications: [String] = []
     let executor = TaskExecutor(
@@ -57,8 +87,8 @@ final class TaskExecutorTests: XCTestCase {
       }
     )
 
-    let chromeResult = executor.execute(.openApp("Chrome"))
-    let finderResult = executor.execute(.openApp("Finder"))
+    let chromeResult = await executor.execute(.openApp("Chrome"))
+    let finderResult = await executor.execute(.openApp("Finder"))
 
     XCTAssertEqual(chromeResult, .status("Chrome Opened"))
     XCTAssertEqual(finderResult, .status("Finder Opened"))
@@ -97,7 +127,7 @@ final class TaskExecutorTests: XCTestCase {
     XCTAssertNil(TaskResult.nativeCard(NativeCard(title: "Weather")).displayText)
   }
 
-  func testSystemControlsUseInjectedNativeResolver() {
+  func testSystemControlsUseInjectedNativeResolver() async {
     var commands: [SystemControlCommand] = []
     var logs: [String] = []
     let executor = TaskExecutor(
@@ -108,20 +138,71 @@ final class TaskExecutorTests: XCTestCase {
       }
     )
 
-    let result = executor.execute(.systemControl(.wifi(false)))
+    let result = await executor.execute(.systemControl(.wifi(false)))
 
     XCTAssertEqual(result, .status("Wi-Fi disabled."))
     XCTAssertEqual(commands, [.wifi(false)])
     XCTAssertEqual(logs, ["Executing SystemControl(wifi(false))"])
   }
 
-  func testRealApplicationLaunchWhenEnabled() throws {
+  func testRealApplicationLaunchWhenEnabled() async throws {
     try XCTSkipUnless(
       ProcessInfo.processInfo.environment["COVE_RUN_APPLICATION_INTEGRATION_TEST"] == "1"
     )
 
-    let result = TaskExecutor(log: { _ in }).execute(.openApp("Safari"))
+    let executor = TaskExecutor(log: { _ in })
+    let result = await executor.execute(.openApp("Safari"))
+    let multiOpenResults = await execute(
+      IntentRouter().route("Open Safari and Finder"),
+      with: executor
+    )
 
     XCTAssertEqual(result, .status("Safari Opened"))
+    XCTAssertEqual(multiOpenResults, [.status("Safari Opened"), .status("Finder Opened")])
+  }
+
+  func testRealSpotifyOpenQuitAndCloseWhenEnabled() async throws {
+    try XCTSkipUnless(
+      ProcessInfo.processInfo.environment["COVE_RUN_APPLICATION_INTEGRATION_TEST"] == "1"
+    )
+    try XCTSkipUnless(
+      FileManager.default.fileExists(atPath: "/Applications/Spotify.app")
+    )
+
+    let router = IntentRouter()
+    let executor = TaskExecutor(log: { _ in })
+
+    for closingPrompt in ["Quit Spotify", "Close Spotify"] {
+      let openResults = await execute(router.route("Open Spotify"), with: executor)
+      XCTAssertEqual(openResults, [.status("Spotify Opened")])
+      try await Task.sleep(nanoseconds: 1_000_000_000)
+      let closeResults = await execute(router.route(closingPrompt), with: executor)
+      XCTAssertEqual(closeResults, [.status("Spotify Quit")])
+      try await Task.sleep(nanoseconds: 1_000_000_000)
+    }
+  }
+
+  private func execute(_ intent: CoveIntent, with executor: TaskExecutor) async -> [TaskResult] {
+    switch intent {
+    case .task(let task):
+      return [await executor.execute(task)]
+    case .tasks(let tasks):
+      var results: [TaskResult] = []
+      for task in tasks {
+        results.append(await executor.execute(task))
+      }
+      return results
+    case .conversation:
+      return []
+    }
+  }
+}
+
+private struct StubLiveInformationProvider: LiveInformationProviding {
+  let result: Result<LiveInformationResult, LiveInformationProviderError>
+
+  func fetch(_ request: LiveInformationRequest) async
+    -> Result<LiveInformationResult, LiveInformationProviderError> {
+    result
   }
 }

@@ -199,6 +199,25 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
+  func beginThinking() {
+    presentationTask?.cancel()
+    presentationTask = nil
+    state = .thinking
+  }
+
+  func presentFailure(_ error: Error) {
+    presentationTask?.cancel()
+    state = .failure(Self.failureMessage(for: error))
+    let failureDuration = failureDisplayDurationNanoseconds
+    presentationTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: failureDuration)
+      guard let self, !Task.isCancelled else { return }
+      state = .idle
+      presentationTask = nil
+      onPresentationFinished?()
+    }
+  }
+
   func clearPresentation() {
     presentationTask?.cancel()
     presentationTask = nil
@@ -245,6 +264,11 @@ final class ConversationViewModel: ObservableObject {
 
     if case AIServiceError.notImplemented(let provider) = error {
       return "\(provider.displayName) isn’t available yet. Choose another provider in Settings."
+    }
+
+    if let serviceError = error as? AIServiceError,
+       serviceError.provider == .coveLocal {
+      return serviceError.localizedDescription
     }
 
     return "Cove couldn’t complete that request. Please try again."

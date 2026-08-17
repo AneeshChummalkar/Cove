@@ -472,6 +472,33 @@ final class AIProviderTests: XCTestCase {
     XCTAssertTrue(AIRequestStyle.notchInstructions.contains("summary first"))
   }
 
+  func testCoveLocalIdentityInstructionCoversRequiredQuestions() {
+    let instructions = AIRequestStyle.coveLocalInstructions
+    let requirements: [(question: String, requiredText: [String])] = [
+      ("What is your name?", ["I'm Cove", "AI assistant for Mac"]),
+      ("Who are you?", ["Cove", "inside the Cove application"]),
+      ("Are you Siri?", ["clearly say no", "you are Cove"]),
+      ("Are you ChatGPT?", ["clearly say no", "you are Cove"]),
+      (
+        "Which AI model are you?",
+        ["distinguish Cove from the", "Apple's on-device system language model"]
+      )
+    ]
+
+    for requirement in requirements {
+      XCTAssertTrue(instructions.contains(requirement.question), requirement.question)
+      for expectedText in requirement.requiredText {
+        XCTAssertTrue(instructions.contains(expectedText), "\(requirement.question): \(expectedText)")
+      }
+    }
+    for incorrectIdentity in ["Siri", "ChatGPT", "Gemini", "Claude", "Ollama"] {
+      XCTAssertTrue(
+        instructions.contains("Do not identify yourself as")
+          && instructions.contains(incorrectIdentity)
+      )
+    }
+  }
+
   @MainActor
   func testServiceWithoutStreamingPreservesFullResponseBehavior() async throws {
     var updates: [String] = []
@@ -496,7 +523,7 @@ final class AIProviderTests: XCTestCase {
       ).request(input: "Hi")
       XCTFail("Expected Ollama to be unavailable")
     } catch let error as AIServiceError {
-      XCTAssertEqual(error.provider, .local)
+      XCTAssertEqual(error.provider, .ollama)
       XCTAssertEqual(error.kind, .unavailable)
       XCTAssertEqual(error.localizedDescription, "Ollama isn't running.")
     }
@@ -505,13 +532,13 @@ final class AIProviderTests: XCTestCase {
   func testUnavailableSelectedProviderFallsBackToConfiguredProvider() async throws {
     var attempts: [AIProvider] = []
     let service = ProviderFallbackService(
-      selectedProvider: .local,
+      selectedProvider: .ollama,
       fallbackEnabled: true,
       serviceBuilder: { provider in
         StubAIService {
           attempts.append(provider)
-          if provider == .local {
-            throw AIServiceError.provider(provider: .local, kind: .unavailable)
+          if provider == .ollama {
+            throw AIServiceError.provider(provider: .ollama, kind: .unavailable)
           }
           return "Fallback response"
         }
@@ -522,13 +549,13 @@ final class AIProviderTests: XCTestCase {
     let output = try await service.request(input: "Hi")
 
     XCTAssertEqual(output, "Fallback response")
-    XCTAssertEqual(attempts, [.local, .openAI])
+    XCTAssertEqual(attempts, [.ollama, .openAI])
   }
 
   func testFallbackDisabledReturnsSelectedProviderFailure() async throws {
     var attempts: [AIProvider] = []
     let service = ProviderFallbackService(
-      selectedProvider: .local,
+      selectedProvider: .ollama,
       fallbackEnabled: false,
       serviceBuilder: { provider in
         StubAIService {
@@ -542,7 +569,7 @@ final class AIProviderTests: XCTestCase {
     let output = try await service.request(input: "Hi")
 
     XCTAssertEqual(output, "Ollama isn't running.")
-    XCTAssertEqual(attempts, [.local])
+    XCTAssertEqual(attempts, [.ollama])
   }
 
   func testEmptyPrimaryResponseUsesConfiguredFallback() async throws {
@@ -577,12 +604,50 @@ final class AIProviderTests: XCTestCase {
           throw AIServiceError.provider(provider: provider, kind: .unavailable)
         }
       },
-      isConfigured: { $0 == .local }
+      isConfigured: { $0 == .ollama }
     )
 
     let output = try await service.request(input: "Hi")
 
     XCTAssertEqual(output, "No AI provider is configured.")
+  }
+
+  func testCoveLocalNeverFallsBackToCloud() async throws {
+    var attempts: [AIProvider] = []
+    let service = ProviderFallbackService(
+      selectedProvider: .coveLocal,
+      fallbackEnabled: true,
+      serviceBuilder: { provider in
+        StubAIService {
+          attempts.append(provider)
+          throw AIServiceError.provider(
+            provider: provider,
+            kind: .unavailable,
+            message: "The local model is unavailable."
+          )
+        }
+      },
+      isConfigured: { _ in true }
+    )
+
+    do {
+      _ = try await service.request(input: "Private prompt")
+      XCTFail("Expected Cove Local to surface its local runtime error")
+    } catch let error as AIServiceError {
+      XCTAssertEqual(error.provider, .coveLocal)
+      XCTAssertEqual(error.localizedDescription, "The local model is unavailable.")
+    }
+    XCTAssertEqual(attempts, [.coveLocal])
+  }
+
+  func testProviderOrderAndNamesKeepCoveLocalDistinctFromOllama() {
+    XCTAssertEqual(
+      AIProvider.allCases,
+      [.coveLocal, .gemini, .openAI, .claude, .ollama]
+    )
+    XCTAssertEqual(AIProvider.coveLocal.displayName, "Cove Local")
+    XCTAssertEqual(AIProvider.ollama.displayName, "Ollama")
+    XCTAssertEqual(AIProvider.ollama.rawValue, "local")
   }
 
   func testFactoryReadsProviderSelectionForEachNewRequest() async throws {
@@ -685,13 +750,15 @@ private final class MockProviderSettings: AIProviderSettings {
 
   func isAIProviderConfigured(_ provider: AIProvider) -> Bool {
     switch provider {
+    case .coveLocal:
+      return true
     case .openAI:
       return openAIAPIKey?.isEmpty == false
     case .claude:
       return claudeAPIKey?.isEmpty == false
     case .gemini:
       return geminiAPIKey?.isEmpty == false
-    case .local:
+    case .ollama:
       return true
     }
   }

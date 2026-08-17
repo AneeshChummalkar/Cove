@@ -11,18 +11,21 @@ final class TaskPresentationViewModel: ObservableObject {
   private let thinkingDisplayDurationNanoseconds: UInt64
   private let minimumExecutionDurationNanoseconds: UInt64
   private let resultDisplayDurationNanoseconds: UInt64
+  private let informationalResultDisplayDurationNanoseconds: UInt64
   private var presentationTask: Task<Void, Never>?
 
   init(
     executor: TaskExecutor = TaskExecutor(),
     thinkingDisplayDurationNanoseconds: UInt64 = 650_000_000,
     minimumExecutionDurationNanoseconds: UInt64 = 750_000_000,
-    resultDisplayDurationNanoseconds: UInt64 = 1_350_000_000
+    resultDisplayDurationNanoseconds: UInt64 = 1_350_000_000,
+    informationalResultDisplayDurationNanoseconds: UInt64 = 5_000_000_000
   ) {
     self.executor = executor
     self.thinkingDisplayDurationNanoseconds = thinkingDisplayDurationNanoseconds
     self.minimumExecutionDurationNanoseconds = minimumExecutionDurationNanoseconds
     self.resultDisplayDurationNanoseconds = resultDisplayDurationNanoseconds
+    self.informationalResultDisplayDurationNanoseconds = informationalResultDisplayDurationNanoseconds
   }
 
   deinit {
@@ -58,7 +61,7 @@ final class TaskPresentationViewModel: ObservableObject {
         guard !Task.isCancelled else { return }
 
         let executionStartedAt = DispatchTime.now().uptimeNanoseconds
-        let result = executor.execute(task)
+        let result = await executor.execute(task)
         let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
         if executionElapsed < minimumExecutionDurationNanoseconds {
           try? await Task.sleep(
@@ -70,11 +73,14 @@ final class TaskPresentationViewModel: ObservableObject {
         let resultState = Self.presentationState(for: result, task: task)
         state = resultState
 
+        let resultDuration = task.isInformational
+          ? informationalResultDisplayDurationNanoseconds
+          : resultDisplayDurationNanoseconds
         if case .failure = resultState {
-          try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
+          try? await Task.sleep(nanoseconds: resultDuration)
           guard !Task.isCancelled else { return }
-        } else if case .systemControl = task {
-          try? await Task.sleep(nanoseconds: resultDisplayDurationNanoseconds)
+        } else if task.holdsResultForReading {
+          try? await Task.sleep(nanoseconds: resultDuration)
           guard !Task.isCancelled else { return }
         }
       }
@@ -86,12 +92,29 @@ final class TaskPresentationViewModel: ObservableObject {
     }
   }
 
+  func presentSafetyRejection(_ message: String) {
+    presentationTask?.cancel()
+    activityKind = .systemAction
+    state = .failure(message)
+    let resultDuration = resultDisplayDurationNanoseconds
+    presentationTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: resultDuration)
+      guard let self, !Task.isCancelled else { return }
+      state = .idle
+      activityKind = nil
+      presentationTask = nil
+      onPresentationFinished?()
+    }
+  }
+
   private static func activityKind(for task: TaskType) -> TaskActivityKind {
     switch task {
-    case .weather:
+    case .calculation, .liveInformation:
       return .search
     case .openApp(let name):
       return name.lowercased().hasPrefix("search ") ? .search : .systemAction
+    case .quitApp:
+      return .systemAction
     case .fileOperation, .confirmFileOperation:
       return .systemAction
     case .systemControl:
@@ -101,14 +124,18 @@ final class TaskPresentationViewModel: ObservableObject {
 
   private static func executingMessage(for task: TaskType) -> String {
     switch task {
-    case .weather:
-      return "Preparing weather..."
+    case .calculation:
+      return "Calculating..."
     case .openApp(let appName):
       return "Opening \(appName)..."
+    case .quitApp(let appName):
+      return "Quitting \(appName)..."
     case .fileOperation, .confirmFileOperation:
       return "Working with files..."
     case .systemControl(let command):
       return command.executingMessage
+    case .liveInformation:
+      return "Checking live information..."
     }
   }
 
@@ -128,6 +155,22 @@ final class TaskPresentationViewModel: ObservableObject {
       return .failure(message)
     case .nativeCard:
       return .success("Task completed")
+    }
+  }
+}
+
+private extension TaskType {
+  var isInformational: Bool {
+    if case .liveInformation = self { return true }
+    return false
+  }
+
+  var holdsResultForReading: Bool {
+    switch self {
+    case .calculation, .systemControl, .liveInformation:
+      return true
+    default:
+      return false
     }
   }
 }

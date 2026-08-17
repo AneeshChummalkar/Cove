@@ -8,21 +8,25 @@ enum AppearanceMode: String {
 }
 
 enum AIProvider: String, CaseIterable {
+  case coveLocal
+  case gemini
   case openAI
   case claude
-  case gemini
-  case local
+  // Keep the legacy persisted raw value so existing Ollama users are not migrated.
+  case ollama = "local"
 
   var displayName: String {
     switch self {
+    case .coveLocal: return "Cove Local"
+    case .gemini: return "Gemini"
     case .openAI: return "OpenAI"
     case .claude: return "Claude"
-    case .gemini: return "Gemini"
-    case .local: return "Ollama"
+    case .ollama: return "Ollama"
     }
   }
 
   static let cloudProviders: [AIProvider] = [.openAI, .claude, .gemini]
+  static let fallbackProviders: [AIProvider] = [.openAI, .claude, .gemini, .ollama]
 }
 
 enum OpenAIModel: String, CaseIterable {
@@ -184,13 +188,15 @@ final class SettingsStore {
 
   func isAIProviderConfigured(_ provider: AIProvider) -> Bool {
     switch provider {
+    case .coveLocal:
+      return true
     case .openAI:
       return hasValue(openAIAPIKey)
     case .claude:
       return hasValue(claudeAPIKey)
     case .gemini:
       return hasValue(geminiAPIKey)
-    case .local:
+    case .ollama:
       return true
     }
   }

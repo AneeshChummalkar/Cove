@@ -1,0 +1,333 @@
+import Combine
+import XCTest
+@testable import CoveNotchOverlay
+
+final class StructuredLocalActionTests: XCTestCase {
+  func testStructuredSchemaConvertsEverySupportedToolToExistingTaskTypes() throws {
+    let requests: [StructuredLocalActionRequest] = [
+      .init(tool: .openApplication, target: "Safari"),
+      .init(tool: .quitApplication, target: "Spotify"),
+      .init(tool: .createFolder, target: "Projects"),
+      .init(tool: .createFile, target: "notes.txt"),
+      .init(tool: .renameItem, target: "old.txt", destination: "new.txt"),
+      .init(tool: .moveItem, target: "notes.txt", destination: "Documents"),
+      .init(tool: .copyItem, target: "notes.txt", destination: "Desktop"),
+      .init(tool: .duplicateItem, target: "notes.txt"),
+      .init(tool: .deleteItem, target: "notes.txt"),
+      .init(tool: .deleteFolder, target: "Projects"),
+      .init(tool: .compressItem, target: "Projects"),
+      .init(tool: .adjustBrightness, adjustment: .increase),
+      .init(tool: .adjustVolume, adjustment: .set, value: 45),
+      .init(tool: .setMute, enabled: true),
+      .init(tool: .setWiFi, enabled: false),
+      .init(tool: .setBluetooth, enabled: true),
+      .init(tool: .setDarkMode, enabled: true),
+      .init(tool: .setNightShift, enabled: false),
+      .init(tool: .setFocus, enabled: true)
+    ]
+
+    XCTAssertEqual(
+      try StructuredLocalActionConverter().validatedTasks(from: requests),
+      [
+        .openApp("Safari"),
+        .quitApp("Spotify"),
+        .fileOperation(.createFolder("Projects")),
+        .fileOperation(.createFile("notes.txt")),
+        .fileOperation(.rename(source: "old.txt", destination: "new.txt")),
+        .fileOperation(.move(source: "notes.txt", destination: "Documents")),
+        .fileOperation(.copy(source: "notes.txt", destination: "Desktop")),
+        .fileOperation(.duplicate("notes.txt")),
+        .fileOperation(.delete(name: "notes.txt", folderOnly: false)),
+        .fileOperation(.delete(name: "Projects", folderOnly: true)),
+        .fileOperation(.compress("Projects")),
+        .systemControl(.brightness(.increase)),
+        .systemControl(.volume(.set(45))),
+        .systemControl(.mute(true)),
+        .systemControl(.wifi(false)),
+        .systemControl(.bluetooth(true)),
+        .systemControl(.darkMode(true)),
+        .systemControl(.nightShift(false)),
+        .systemControl(.focus(true))
+      ]
+    )
+  }
+
+  func testStructuredMultiCommandOrderIsPreserved() throws {
+    let tasks = try StructuredLocalActionConverter().validatedTasks(from: [
+      .init(tool: .openApplication, target: "Safari"),
+      .init(tool: .openApplication, target: "Finder"),
+      .init(tool: .openApplication, target: "Terminal")
+    ])
+
+    XCTAssertEqual(tasks, [
+      .openApp("Safari"),
+      .openApp("Finder"),
+      .openApp("Terminal")
+    ])
+  }
+
+  func testSafetyPolicyRejectsUnsafeModelRequestedPath() {
+    XCTAssertThrowsError(
+      try StructuredLocalActionConverter().validatedTasks(from: [
+        .init(tool: .createFolder, target: "../Secrets")
+      ])
+    ) { error in
+      XCTAssertEqual(
+        error as? StructuredLocalActionError,
+        .rejected("That file or folder request isn't safe to execute.")
+      )
+    }
+  }
+
+  func testDestructiveModelRequestStillRequiresExistingExecutorConfirmation() throws {
+    let task = try XCTUnwrap(
+      StructuredLocalActionConverter().validatedTasks(from: [
+        .init(tool: .deleteItem, target: "notes.txt")
+      ]).first
+    )
+
+    XCTAssertEqual(
+      ActionSafetyPolicy().evaluate(task),
+      .allowWithExecutorConfirmation
+    )
+  }
+
+  @MainActor
+  func testPlannedActionUsesActualSuccessfulExecutorResult() async {
+    let planner = StubLocalActionPlanner(plan: .actions([
+      .init(tool: .openApplication, target: "Safari")
+    ]))
+    var conversationWasCalled = false
+    let conversation = ConversationViewModel(request: { _ in
+      conversationWasCalled = true
+      return "Model-authored Done."
+    })
+    var openedTargets: [String] = []
+    let presentation = fastPresentation(openResolver: { target in
+      openedTargets.append(target)
+      return .status("Safari opened.")
+    })
+    var states: [TaskPresentationState] = []
+    let cancellable = presentation.$state.sink { states.append($0) }
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation,
+      localActionPlanner: planner,
+      isCoveLocalSelected: { true }
+    )
+    var actionPresentationStarted = false
+    coordinator.onLocalActionPresentationStarted = {
+      actionPresentationStarted = true
+    }
+
+    XCTAssertEqual(coordinator.submit("Could you bring up Safari for me?"), .conversation)
+    try? await Task.sleep(nanoseconds: 30_000_000)
+
+    XCTAssertEqual(openedTargets, ["Safari"])
+    XCTAssertTrue(states.contains(.success("Safari opened.")))
+    XCTAssertFalse(conversationWasCalled)
+    XCTAssertTrue(actionPresentationStarted)
+    withExtendedLifetime(cancellable) {}
+  }
+
+  @MainActor
+  func testFailedExecutorResultCannotBecomeModelAuthoredSuccess() async {
+    let planner = StubLocalActionPlanner(plan: .actions([
+      .init(tool: .openApplication, target: "Safari")
+    ]))
+    var conversationWasCalled = false
+    let conversation = ConversationViewModel(request: { _ in
+      conversationWasCalled = true
+      return "Done."
+    })
+    let presentation = fastPresentation(openResolver: { _ in
+      .error("Safari couldn't be opened.")
+    })
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation,
+      localActionPlanner: planner,
+      isCoveLocalSelected: { true }
+    )
+
+    coordinator.submit("Could you bring up Safari for me?")
+    try? await Task.sleep(nanoseconds: 10_000_000)
+
+    XCTAssertEqual(presentation.state, .failure("Safari couldn't be opened."))
+    XCTAssertFalse(conversationWasCalled)
+    XCTAssertNotEqual(conversation.state, .response("Done."))
+  }
+
+  @MainActor
+  func testPlannerSafetyRejectionNeverReachesExecutor() async {
+    let planner = StubLocalActionPlanner(plan: .actions([
+      .init(tool: .openApplication, target: "Safari\n\u{0000}unsafe")
+    ]))
+    var executorWasCalled = false
+    let presentation = fastPresentation(openResolver: { _ in
+      executorWasCalled = true
+      return .status("Done")
+    })
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: ConversationViewModel(request: { _ in "Done" }),
+      taskPresentationViewModel: presentation,
+      localActionPlanner: planner,
+      isCoveLocalSelected: { true }
+    )
+
+    coordinator.submit("Please open the target")
+    try? await Task.sleep(nanoseconds: 5_000_000)
+
+    XCTAssertFalse(executorWasCalled)
+    XCTAssertEqual(
+      presentation.state,
+      .failure("That application or destination isn't safe to open.")
+    )
+  }
+
+  @MainActor
+  func testConversationalPlanContinuesThroughConversationPipeline() async {
+    let planner = StubLocalActionPlanner(plan: .conversation)
+    var requestedInputs: [String] = []
+    let conversation = ConversationViewModel(
+      request: { input in
+        requestedInputs.append(input)
+        return "The speed of light is 299,792,458 m/s."
+      },
+      minimumThinkingDurationNanoseconds: 0,
+      responseDisplayDuration: { _ in 100_000_000 }
+    )
+    let presentation = fastPresentation(openResolver: { _ in .status("Unexpected") })
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation,
+      localActionPlanner: planner,
+      isCoveLocalSelected: { true }
+    )
+
+    coordinator.submit("What is the speed of light?")
+    try? await Task.sleep(nanoseconds: 10_000_000)
+
+    XCTAssertEqual(requestedInputs, ["What is the speed of light?"])
+    XCTAssertEqual(
+      conversation.state,
+      .response("The speed of light is 299,792,458 m/s.")
+    )
+    XCTAssertEqual(presentation.state, .idle)
+  }
+
+  @MainActor
+  func testUnavailableLocalPlannerPreservesHonestAvailabilityFailure() async {
+    var conversationWasCalled = false
+    let conversation = ConversationViewModel(
+      request: { _ in
+        conversationWasCalled = true
+        return "This must not be used."
+      },
+      failureDisplayDurationNanoseconds: 100_000_000
+    )
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: fastPresentation(openResolver: { _ in .status("Unexpected") }),
+      localActionPlanner: FailingLocalActionPlanner(),
+      isCoveLocalSelected: { true }
+    )
+
+    coordinator.submit("Hi")
+    try? await Task.sleep(nanoseconds: 5_000_000)
+
+    XCTAssertFalse(conversationWasCalled)
+    XCTAssertEqual(
+      conversation.state,
+      .failure("Turn on Apple Intelligence in System Settings to use Cove Local.")
+    )
+  }
+
+  @MainActor
+  func testNonLocalProviderDoesNotInvokeLocalPlanner() async {
+    let planner = StubLocalActionPlanner(plan: .actions([
+      .init(tool: .openApplication, target: "Safari")
+    ]))
+    let conversation = ConversationViewModel(
+      request: { _ in "Claude response." },
+      minimumThinkingDurationNanoseconds: 0,
+      responseDisplayDuration: { _ in 100_000_000 }
+    )
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: conversation,
+      taskPresentationViewModel: fastPresentation(openResolver: { _ in .status("Unexpected") }),
+      localActionPlanner: planner,
+      isCoveLocalSelected: { false }
+    )
+
+    coordinator.submit("Explain recursion.")
+    try? await Task.sleep(nanoseconds: 5_000_000)
+
+    let plannedInputs = await planner.recordedInputs()
+    XCTAssertEqual(plannedInputs, [])
+    XCTAssertEqual(conversation.state, .response("Claude response."))
+  }
+
+  @MainActor
+  func testExistingCommandFastPathBypassesPlannerAndStillExecutes() async {
+    let planner = StubLocalActionPlanner(plan: .conversation)
+    var openedTargets: [String] = []
+    let presentation = fastPresentation(openResolver: { target in
+      openedTargets.append(target)
+      return .status("\(target) Opened")
+    })
+    let coordinator = PromptSubmissionCoordinator(
+      conversationViewModel: ConversationViewModel(),
+      taskPresentationViewModel: presentation,
+      localActionPlanner: planner,
+      isCoveLocalSelected: { true }
+    )
+
+    XCTAssertEqual(coordinator.submit("Open Safari"), .task(.openApp("Safari")))
+    try? await Task.sleep(nanoseconds: 15_000_000)
+
+    XCTAssertEqual(openedTargets, ["Safari"])
+    let plannedInputs = await planner.recordedInputs()
+    XCTAssertEqual(plannedInputs, [])
+  }
+
+  @MainActor
+  private func fastPresentation(
+    openResolver: @escaping (String) -> TaskResult
+  ) -> TaskPresentationViewModel {
+    TaskPresentationViewModel(
+      executor: TaskExecutor(log: { _ in }, openResolver: openResolver),
+      thinkingDisplayDurationNanoseconds: 1_000_000,
+      minimumExecutionDurationNanoseconds: 1_000_000,
+      resultDisplayDurationNanoseconds: 100_000_000
+    )
+  }
+}
+
+private actor StubLocalActionPlanner: LocalActionPlanning {
+  private let result: LocalActionPlan
+  private var inputs: [String] = []
+
+  init(plan: LocalActionPlan) {
+    result = plan
+  }
+
+  func plan(input: String) -> LocalActionPlan {
+    inputs.append(input)
+    return result
+  }
+
+  func recordedInputs() -> [String] {
+    inputs
+  }
+}
+
+private struct FailingLocalActionPlanner: LocalActionPlanning {
+  func plan(input: String) async throws -> LocalActionPlan {
+    throw AIServiceError.provider(
+      provider: .coveLocal,
+      kind: .unavailable,
+      message: "Turn on Apple Intelligence in System Settings to use Cove Local."
+    )
+  }
+}

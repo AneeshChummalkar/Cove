@@ -4,14 +4,21 @@ import XCTest
 final class IntentRouterTests: XCTestCase {
   private let router = IntentRouter()
 
-  func testWeatherRoutesToWeatherTask() {
-    XCTAssertEqual(router.route("weather"), .task(.weather))
-    XCTAssertEqual(router.route("What's the weather today?"), .task(.weather))
+  func testWeatherRoutesToLiveInformationTask() {
+    XCTAssertEqual(
+      router.route("weather"),
+      .task(.liveInformation(.weather(.init(location: nil, period: .current, metric: .summary))))
+    )
+    XCTAssertEqual(
+      router.route("What's the weather today?"),
+      .task(.liveInformation(.weather(.init(location: nil, period: .today, metric: .summary))))
+    )
   }
 
   func testSupportedAppsRouteToOpenAppTasks() {
     XCTAssertEqual(router.route("open safari"), .task(.openApp("Safari")))
     XCTAssertEqual(router.route("launch safari"), .task(.openApp("Safari")))
+    XCTAssertEqual(router.route("start safari"), .task(.openApp("Safari")))
     XCTAssertEqual(router.route("OPEN CHROME"), .task(.openApp("Chrome")))
     XCTAssertEqual(router.route("  open finder  "), .task(.openApp("Finder")))
     XCTAssertEqual(router.route("open notes"), .task(.openApp("Notes")))
@@ -20,6 +27,17 @@ final class IntentRouterTests: XCTestCase {
     XCTAssertEqual(router.route("open xcode"), .task(.openApp("Xcode")))
     XCTAssertEqual(router.route("open google chrome"), .task(.openApp("Google Chrome")))
     XCTAssertEqual(router.route("Open Downloads"), .task(.openApp("Downloads")))
+  }
+
+  func testQuitApplicationVerbsNeverRouteToOpen() {
+    XCTAssertEqual(router.route("Quit Spotify"), .task(.quitApp("Spotify")))
+    XCTAssertEqual(router.route("Close Spotify"), .task(.quitApp("Spotify")))
+    XCTAssertEqual(router.route("Exit Spotify"), .task(.quitApp("Spotify")))
+    XCTAssertEqual(router.route("Stop Spotify"), .task(.quitApp("Spotify")))
+    XCTAssertEqual(
+      router.route("Open Safari and Quit Spotify"),
+      .tasks([.openApp("Safari"), .quitApp("Spotify")])
+    )
   }
 
   func testMultipleSupportedCommandsRouteAsAnOrderedTaskSequence() {
