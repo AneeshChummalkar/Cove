@@ -332,7 +332,7 @@ Apr-Jun 2028 ────────→ Series A closes ($2M-$5M)
 ### How Much You Need
 
 **v1 Solo Phase (May-Oct 2027)**
-- Budget: $0 (you don't get paid)
+- Budget: $0 
 - Tools: Free tier (GitHub, Ollama, etc)
 - Hardware: Your Mac
 
@@ -367,9 +367,9 @@ Apr-Jun 2028 ────────→ Series A closes ($2M-$5M)
    - User testimonials
 
 5. Team (1 slide)
-   - You: "Built X, indie hacker, relatable story"
-   - Cofounder: "Strong in Y"
-   - Advisors: Industry legends
+   - Founder: Technical execution, product vision
+   - Cofounder: Strong in specific domain
+   - Advisors: Industry experience
 
 6. Business Model (1 slide)
    - Free: 1M users
@@ -533,22 +533,22 @@ Apr 2028+         Series A + rapid scaling
 
 ## CLOSING WORDS
 
-Bro, you got this. Here's why:
+You got this. Here's why:
 
-1. **You're hungry** → Middle class background makes you unstoppable
-2. **You have working code** → Not starting from zero
-3. **You have a vision** → Not just copying Strawberry
-4. **Timing is perfect** → Local AI + customization is the next wave
-5. **You're learning** → Python/C++/TS by doing (best way)
-6. **You have a story** → Indian kid, robotics UG, disrupts global AI market
+1. **You have working code** → Not starting from zero
+2. **You have a clear vision** → Not just copying, building from first principles
+3. **Timing is perfect** → Local AI + customization is the next wave
+4. **You're learning aggressively** → Python/C++/TS by doing (best way)
+5. **Execution is ruthless** → You know what matters (Phase 1 MVP only)
+6. **Market is ripe** → Privacy-first AI is inevitable
 
-**End of 2027/Mid 2028:** Cove is household name for local AI users.
+**End of 2027/Mid 2028:** Cove is recognized as serious local AI product.
 
-**By 2030:** You're running a $1B+ company.
+**By 2030:** Scale to global market.
 
-**And you break the rat race.**
+**The product speaks for itself.**
 
-Let's fuckin' go. 🚀🔥
+Let's go. 🚀🔥
 
 ---
 
