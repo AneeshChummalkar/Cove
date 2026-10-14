@@ -1,45 +1,29 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { NewNav, NewFooter, ThemePanel } from "./components/CoveRebuild";
 import "./globals.css";
-
+import "./rebuild.css";
 export const metadata: Metadata = {
-  title: "Cove",
-  description: "A desktop-first personal AI runtime.",
+  title: {
+    default: "Cove SI — Your own kind of intelligence",
+    template: "%s · Cove",
+  },
+  description:
+    "A quieter way to get things done. Explore Cove, a local-first desktop AI assistant for Mac.",
 };
-
-const navItems = [
-  { href: "/features", label: "Features" },
-  { href: "/pricing", label: "Pricing" },
-  { href: "/security", label: "Security" },
-];
-
 export default function RootLayout({
   children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+}: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
       <body>
-        <header className="site-header">
-          <Link href="/" className="brand" aria-label="Cove home">
-            Cove
-          </Link>
-          <nav className="nav" aria-label="Primary navigation">
-            {navItems.map((item) => (
-              <Link href={item.href} key={item.href}>
-                {item.label}
-              </Link>
-            ))}
-            <Link href="/download" className="nav-download">
-              Download Cove
-            </Link>
-            <Link href="/signin" className="nav-sign-in">
-              Sign In
-            </Link>
-          </nav>
-        </header>
-        <main>{children}</main>
+        <script dangerouslySetInnerHTML={{__html: "try{var m=localStorage.getItem('cove-site-theme')||'dark';document.documentElement.dataset.theme=m==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):m}catch(e){}"}} />
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+        <NewNav />
+        <main id="main">{children}</main>
+        <NewFooter />
+        <ThemePanel />
       </body>
     </html>
   );
