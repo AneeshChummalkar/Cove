@@ -1,116 +1,129 @@
-# Implementation Roadmap
+# Cove Implementation Roadmap
 
-Status: planning document. This roadmap intentionally avoids production code for Phase 3.
+Status: planning document. Items below are proposed implementation work, not shipped features. The current macOS baseline and the target product architecture are deliberately tracked separately.
 
-## Phase 3: Architecture And Specifications
-
-Deliverables:
-
-- Desktop module folders.
-- Runtime blueprint.
-- Mode system specification.
-- Permission dashboard specification.
-- Security and trust specification.
-- Architecture diagrams.
-- Tech stack evaluation.
-- Research notes.
-
-Exit criteria:
-
-- Cove has a clear desktop runtime architecture.
-- Task Mode and Agent Mode are specified.
-- Permission levels are defined as Safe, Balanced, and Autonomous.
-- Trust surfaces are documented.
-- Screen understanding boundaries are explicit.
-- Implementation can begin without guessing product rules.
-
-## Phase 4: Simulated Runtime Prototype
+## Phase 0 — Stabilize Current Capabilities
 
 Goals:
-
-- Build non-production local prototype.
-- Simulate task and agent flows without real app control.
-- Add fake activity log, permission prompts, and agent lifecycle.
-- Validate UI surfaces for macOS and Windows.
-
-Suggested work:
-
-- Desktop shell prototype.
-- Permission broker mock.
-- Memory inspector mock.
-- Activity log UI.
-- Mode router mock.
-- Simulated OS adapter.
-- Simulated notifications.
+- Preserve the six validated capability groups: app launch, app quit, multi-website opening, Spotify playback, calculator, and live weather/market data.
+- Improve intent routing so questions are not mistaken for commands.
+- Prevent unknown or unsupported requests from triggering unrelated system actions.
+- Add regression tests and manual checks for the existing capabilities.
+- Preserve and validate the native capsule UI.
 
 Exit criteria:
+- No unintended app launches for conversational or unsupported requests.
+- All six capability groups pass regression tests.
+- Errors are communicated honestly.
 
-- A user can experience Cove's mode model without external APIs.
-- Every simulated action has a visible permission and activity trail.
-
-## Phase 5: Local Runtime Foundation
+## Phase 1 — Intelligence Foundation
 
 Goals:
-
-- Introduce real local process lifecycle.
-- Add secure local settings.
-- Add OS permission detection.
-- Add kill switch enforcement.
-- Add append-oriented audit logging.
+- Define a provider-neutral model interface for local and cloud reasoning.
+- Separate intent classification, conversational response, planning, and tool selection.
+- Build a context broker with source provenance and permission metadata.
+- Represent plans and tool calls as typed structured data.
+- Constrain model-proposed tools to an allowlisted registry.
+- Add postcondition verification and safe error recovery.
+- Establish an evaluation suite for intent accuracy, tool selection, grounding, and false actions.
 
 Exit criteria:
+- Natural-language requests are routed correctly.
+- Unsupported requests remain non-executable.
+- Tool proposals cannot bypass permission checks.
+- The system can distinguish success from unverified execution.
 
-- Runtime can start, stop, pause, and resume safely.
-- No sensitive action bypasses permissions.
+## Phase 2 — Cove Lens Vertical Slice
 
-## Phase 6: Controlled Integrations
+Start with one reliable document workflow before expanding across applications.
 
 Goals:
+- Add explicit text selection as the first context input.
+- Extract PDF text while preserving page numbers.
+- Build a compact cursor/selection pop-up with Summarize, Explain, Simplify, Extract, and Ask actions.
+- Ground answers in the source passage and page references.
+- Add an explicit user action before sending content to a cloud model.
+- Support dismissal, pause, and per-app disable controls.
 
-- Add low-risk integrations first.
-- Support app launch and focus.
-- Support read-only screen context where permitted.
-- Add browser and document summarization experiments.
+Later Lens targets:
+- Webpage/article context.
+- Selected code and visible editor diagnostics.
+- Selected email/thread context and user-approved drafts.
+- Spreadsheet formulas and selected ranges.
 
 Exit criteria:
+- A user can select a PDF passage or page, request help, and receive an accurate response with correct page references.
+- Unsupported or scanned content fails transparently.
+- No content is stored in long-term memory unless explicitly saved.
 
-- Cove can execute bounded tasks with transparent permission prompts.
-- Restricted surfaces remain blocked by default.
-
-## Phase 7: Persistent Agents
+## Phase 3 — Mission Mode Vertical Slice
 
 Goals:
-
-- Add background agent lifecycle.
-- Add scoped memory namespaces.
-- Add approval queues.
-- Add notifications and resumability.
+- Define mission goal, constraints, plan, dependencies, tools, permissions, state, and completion criteria.
+- Show a user-editable plan before execution.
+- Execute a small number of bounded steps using existing tools.
+- Add pause, cancellation, approval gates, and checkpoints.
+- Verify postconditions before marking steps complete.
+- Produce a report separating verified, failed, and unverified steps.
 
 Exit criteria:
+- One bounded multi-step task can be planned, executed, paused, resumed, and verified end to end.
 
-- Agents can run safely in the background, pause for approval, and produce auditable results.
-
-## Phase 8: Voice And Identity
+## Phase 4 — Memory and Continuity
 
 Goals:
-
-- Add manually enabled voice mode.
-- Add trusted microphone and Bluetooth headset policy.
-- Add optional voice verification.
-- Add optional face verification.
+- Add inspectable local memory with user/project/mission scopes.
+- Add source attribution, correction, export, and deletion.
+- Persist mission state and pending approvals.
+- Revalidate stale context and permissions on resume.
+- Prevent cross-project and cross-agent memory leakage.
 
 Exit criteria:
+- Relevant project context and mission progress survive restart and remain under user control.
 
-- Voice can trigger Cove without weakening permission boundaries.
-
-## Phase 9: Production Hardening
+## Phase 5 — Observe and Application Adapters
 
 Goals:
-
-- Harden storage, signing, updates, telemetry policy, and crash recovery.
-- Threat model sensitive workflows.
-- Validate accessibility, performance, and battery usage.
+- Add a context broker for active app and permitted screen context.
+- Prefer accessibility APIs and structured document interfaces over screenshots.
+- Add visible capture state and global pause.
+- Integrate supported macOS apps one at a time.
+- Keep sensitive surfaces blocked by default.
+- Design platform-neutral contracts for Windows adapters.
 
 Exit criteria:
+- Context retrieval is scoped, attributable, permissioned, and tested against restricted surfaces.
 
-- Cove can be evaluated as a trust-first desktop runtime rather than a demo.
+## Phase 6 — Voice, Notifications, and Proactive Assistance
+
+Goals:
+- Improve voice input, interruption, correction, and follow-up context.
+- Add optional voice output and explicit activation behavior.
+- Show mission progress, approvals, and completion notifications.
+- Make Lens invocation available through cursor, keyboard shortcut, and voice.
+- Avoid unsolicited interruptions and continuous capture.
+
+Exit criteria:
+- Voice and proactive surfaces use the same permission, task, and mission runtime.
+
+## Phase 7 — Windows and Production Readiness
+
+Goals:
+- Port shared runtime contracts and mission logic to Windows.
+- Implement Windows-specific desktop, accessibility, and notification adapters.
+- Validate feature parity using shared task tests.
+- Harden signing, updates, local storage, encryption, crash recovery, and audit logs.
+- Measure latency, resource use, and battery impact.
+
+Exit criteria:
+- Core workflows are consistent and safe on macOS and Windows.
+
+## Implementation Rules
+
+- Do not rewrite the working macOS application as part of a feature task.
+- Do not add placeholder UI and label it as a working capability.
+- Keep each phase focused on an end-to-end vertical slice.
+- Treat model output as a proposal, not permission or evidence.
+- Verify important actions using observable postconditions.
+- Preserve user control over context, memory, and autonomy.
+- Update this roadmap only when implementation and validation justify a status change.
