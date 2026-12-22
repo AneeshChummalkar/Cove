@@ -1,102 +1,86 @@
 # Cove
 
-Cove is a desktop-first personal AI runtime that lives on a user's computer.
+Cove is a desktop-first personal AI runtime designed to understand a user's intent and help complete work across the computer.
 
-The desktop runtime is the product. The website exists only to help users download Cove, manage their account, manage devices, configure cloud sync, review security settings, and read documentation.
+The desktop runtime is the product. The website supports downloads, accounts, devices, cloud sync, security settings, and documentation. Cove is not a chatbot website or an AI SaaS dashboard.
 
-Cove is not an AI SaaS dashboard, an agent dashboard, or a chatbot website.
+## Product Thesis
+
+Cove should operate as an intelligent layer over the user's computer: available through voice, text, the desktop presence surface, and contextual cursor interactions. It should understand permitted context, plan toward user-defined objectives, use tools under explicit permissions, verify important outcomes, and preserve work across sessions.
+
+Cove's intended distinction is not simply that it can launch applications or answer questions. It is the combination of contextual assistance, objective-driven execution, verifiable actions, and resumable work.
+
+## Signature Product Systems
+
+- **Cove Lens:** Cursor-aware contextual assistance for PDFs, webpages, code, emails, and other supported content. It can summarize, explain, extract, and answer questions about selected or permitted content, with source references where available.
+- **Mission Mode:** Turns a user objective into a visible plan, executes approved steps, tracks dependencies, and reports verified outcomes.
+- **Memory:** User-controlled, inspectable context for preferences, projects, decisions, and relevant task history.
+- **Observe:** Permission-based understanding of the active application and screen context, with restricted surfaces excluded by default.
+- **Continuity:** Persistent mission state, checkpoints, pause/resume, failure recovery, and a clear activity history.
+
+These systems share one reasoning and orchestration layer, permission broker, tool interface, and verification pipeline. They are product targets, not claims that all capabilities are currently implemented.
+
+## Current Baseline
+
+The currently validated macOS build has six working capability groups:
+
+1. Open applications.
+2. Quit applications.
+3. Open multiple websites.
+4. Spotify playback.
+5. Calculator.
+6. Live weather and market data.
+
+The native notch/capsule interface is the current desktop interaction surface. The capsule lighting synchronization fix has passed a manual visual check. Advanced mission execution, contextual document intelligence, persistent memory, broad screen awareness, and cross-session continuity remain planned work.
 
 ## Core Principles
 
-- Voice-first
-- Desktop-first
-- Privacy-first
-- Permission-first
-- Human-centered
-- Persistent memory
-- Background execution
-- Agent mode
-- Task mode
-- Windows support
-- macOS support
-- Security-first
-
-## Repository Structure
-
-```text
-cove/
-  README.md
-  VISION.md
-  website/
-  desktop/
-  backend/
-  docs/
-  research/
-```
-
-## Product Surfaces
-
-### Desktop Runtime
-
-The Cove desktop app runs locally on Windows and macOS. It listens for user intent, understands the active desktop context with permission, executes short tasks, and hosts persistent agents.
-
-### Website
-
-The Cove website supports the runtime. It provides downloads, account management, device management, cloud sync, security settings, and documentation.
+- Desktop-first and voice-capable
+- Privacy-first and permission-first
+- Contextual, but never covert
+- Human control over consequential actions
+- Local processing where practical
+- Explicit uncertainty and honest completion reporting
+- Auditable, interruptible execution
+- macOS and Windows as target platforms
 
 ## Modes
 
-### Task Mode
+### Quick Task
 
-Task mode handles immediate, bounded commands.
+For immediate, bounded actions such as opening an application, opening websites, calculating, or retrieving supported live information.
 
-Examples:
+### Lens
 
-- "Open YouTube"
-- "Text Sam"
-- "Reply to email"
+For contextual help on the content the user is viewing or explicitly selects.
 
-### Agent Mode
+### Mission
 
-Agent mode creates persistent agents that can monitor, plan, and execute over time within the user's permission settings.
+For multi-step objectives that need planning, tools, checkpoints, and verification.
 
-Examples:
+### Background Agent
 
-- "Track AI news"
-- "Manage Gmail"
-- "Review resumes"
-- "Plan trip"
+For explicitly authorized ongoing work with a defined goal, schedule or trigger, permission scope, memory, and stop conditions.
 
-## Permission Levels
+## Repository Structure
 
-Cove supports three operating levels:
+- `native-notch-overlay/`: current native macOS application.
+- `desktop/`: desktop architecture and platform work.
+- `backend/`: supporting service architecture.
+- `website/`: product support website.
+- `docs/`: product, runtime, security, and implementation specifications.
+- `research/`: technical and competitive research.
 
-- Ask every action
-- Ask important actions only
-- Fully autonomous
+## Trust and Permissions
 
-## Security Roadmap
-
-Cove is designed to support:
-
-- Voice identification
-- Face identification
-- Device verification
-- Audit logs
-- Kill switch
+Cove must make clear what it can see, what it remembers, what it is about to do, and what it has done. Users must be able to pause or stop active work. Sensitive actions require explicit approval; autonomy is limited to user-defined scopes. Password managers, banking surfaces, credential dialogs, private browsing, and OS security prompts are restricted by default.
 
 ## Getting Started
 
-Install website dependencies:
+For the current website:
 
 ```bash
 cd website
 npm install
-```
-
-Run the website:
-
-```bash
 npm run dev
 ```
-
