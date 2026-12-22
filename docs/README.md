@@ -1,29 +1,37 @@
 # Cove Documentation
 
-This directory contains implementation notes, product requirements, architecture references, and user-facing documentation drafts.
+This directory contains product specifications, implementation plans, architecture references, security requirements, and technical research.
 
-## Initial Documentation Set
+## Product Direction
 
-- Desktop runtime architecture: `../desktop/README.md`
-- Website support surface: `../website/README.md`
-- Backend support services: `../backend/README.md`
-- Clicky architecture analysis: `../research/clicky-analysis.md`
-
-## Phase 3 Desktop Runtime Blueprint
-
-- Master blueprint: `desktop-ai-runtime-blueprint.md`
-- Mode system specification: `mode-system-spec.md`
-- Architecture diagrams: `architecture-diagrams.md`
-- Permission dashboard specification: `permission-dashboard-spec.md`
-- Security and trust specification: `security-trust-spec.md`
-- Tech stack evaluation: `tech-stack-evaluation.md`
+- Product vision: `../VISION.md`
+- Product roadmap: `../ROADMAP.md`
+- Desktop runtime blueprint: `desktop-ai-runtime-blueprint.md`
 - Implementation roadmap: `implementation-roadmap.md`
-- Desktop AI runtime comparison: `../research/desktop-ai-runtime-comparison.md`
+
+## Signature Systems
+
+- Cove Lens and cursor runtime: `cursor-runtime.md`
+- Mission execution, memory, and continuity: `agent-memory.md`
+- Architecture diagrams: `architecture-diagrams.md`
+- Complexity and model routing: `complexity-router.md`
+
+## Platform, Trust, and Runtime
+
+- Mode system: `mode-system-spec.md`
+- Permission dashboard: `permission-dashboard-spec.md`
+- Security and trust: `security-trust-spec.md`
+- Identity confidence: `identity-confidence.md`
+- macOS notch runtime: `notch-runtime.md`
+- Windows overlay runtime: `windows-overlay-runtime.md`
+- Presence mode: `presence-mode.md`
+- Technical stack evaluation: `tech-stack-evaluation.md`
 
 ## Documentation Principles
 
-- Treat the desktop runtime as the product
-- Keep website docs focused on support flows
-- Document permissions before tools
-- Document security decisions as product behavior
-- Keep agent execution auditable and interruptible
+- The desktop runtime is the product; the website is a support surface.
+- Distinguish shipped capabilities from proposed architecture.
+- Specify context and permission boundaries before adding integrations.
+- Treat model output as a proposal, not permission or proof of success.
+- Keep missions interruptible, resumable, verifiable, and auditable.
+- Prefer minimal, source-grounded context over indiscriminate screen capture.

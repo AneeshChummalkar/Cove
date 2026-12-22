@@ -1,135 +1,128 @@
-# Architecture Diagrams
+# Cove Architecture Diagrams
 
-Status: architecture specification only. Diagrams use Mermaid so they can render in Markdown viewers that support it.
+Status: target architecture diagrams. These diagrams describe intended system boundaries, not proof that every component is implemented. Mermaid diagrams render in supported Markdown viewers.
 
-## High-Level Runtime
+## Shared Runtime
 
 ```mermaid
 flowchart TD
-  User[User] --> UI[Desktop UI and Overlays]
-  UI --> Runtime[Runtime Core]
-  Runtime --> ModeRouter[Mode Router]
-  ModeRouter --> TaskEngine[Task Engine]
-  ModeRouter --> AgentEngine[Agent Engine]
-  Runtime --> PermissionBroker[Permission Broker]
-  Runtime --> Memory[Memory Service]
-  Runtime --> Security[Security Service]
-  Runtime --> Notifications[Notification Service]
-  TaskEngine --> Integrations[Integrations]
-  AgentEngine --> Integrations
-  Integrations --> OSAdapters[OS Adapters]
-  OSAdapters --> Apps[Desktop Apps and Browser]
-  PermissionBroker --> ActivityLog[Activity Log]
-  Security --> AuditLog[Security Audit Log]
+  User[User] --> Surfaces[Voice, Text, Notch, Cursor Lens]
+  Surfaces --> Context[Context Broker]
+  Context --> Policy[Permission and Visibility Policy]
+  Policy --> Reasoning[Reasoning and Planning Engine]
+  Reasoning --> Router[Mode and Tool Router]
+  Router --> Quick[Quick Task]
+  Router --> Lens[Lens]
+  Router --> Mission[Mission Orchestrator]
+  Mission --> State[Mission State and Checkpoints]
+  Reasoning --> Memory[Scoped Memory]
+  Quick --> Tools[Allowlisted Tool Runtime]
+  Lens --> Tools
+  Mission --> Tools
+  Tools --> Adapters[macOS and Windows Adapters]
+  Adapters --> Apps[Supported Apps and OS]
+  Tools --> Verify[Outcome Verification]
+  Verify --> Mission
+  Verify --> Activity[Activity and Evidence Log]
+  Policy --> Audit[Security Audit Log]
+  State --> Activity
 ```
 
-## Task Mode Flow
+## Lens Context Flow
 
 ```mermaid
 sequenceDiagram
   participant U as User
-  participant O as Overlay
-  participant R as Runtime
+  participant C as Cursor/Selection Surface
+  participant B as Context Broker
+  participant P as Visibility Policy
+  participant L as Lens
+  participant M as Model
+  participant A as Activity Log
+
+  U->>C: Select text or invoke Lens
+  C->>B: Request context for active target
+  B->>P: Check app, source, and scope
+  P-->>B: Allow minimal context or block
+  B->>L: Text plus source provenance
+  L->>M: Grounded summarize/explain/extract request
+  M-->>L: Response with source references
+  L-->>U: Result and page/selection references
+  L->>A: Record invocation and result metadata
+```
+
+## Mission Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> PlanReview
+  PlanReview --> Ready
+  PlanReview --> Draft: User edits
+  Ready --> Running
+  Running --> AwaitingApproval
+  AwaitingApproval --> Running: Approved
+  AwaitingApproval --> Paused: Deferred
+  Running --> Paused
+  Paused --> Running: Resume after revalidation
+  Running --> Recovering: Recoverable failure
+  Recovering --> Running: Safe retry
+  Recovering --> Failed: Cannot recover
+  Running --> Completed: All required outcomes verified
+  Running --> Cancelled
+  Failed --> [*]
+  Completed --> [*]
+  Cancelled --> [*]
+```
+
+## Tool Execution and Verification
+
+```mermaid
+sequenceDiagram
+  participant R as Reasoning/Planner
+  participant T as Tool Registry
   participant P as Permission Broker
-  participant T as Task Engine
-  participant A as App Adapter
+  participant X as Tool Runtime
+  participant V as Verification
+  participant M as Mission State
   participant L as Activity Log
 
-  U->>O: "Cove open Spotify"
-  O->>R: command transcript
-  R->>R: parse intent
-  R->>P: evaluate app launch
-  P-->>R: allow
-  R->>T: execute task
-  T->>A: launch app
-  A-->>T: result
-  T-->>O: completion
-  R->>L: write task event
+  R->>T: Propose typed tool call
+  T->>P: Check risk and scope
+  P-->>T: Allow, ask, deny, or pause
+  T->>X: Execute approved bounded action
+  X-->>V: Tool result
+  V->>V: Check expected postcondition
+  V-->>M: Verified, failed, or unverified
+  M->>L: Record evidence and state transition
 ```
 
-## Agent Mode Flow
-
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant R as Runtime
-  participant P as Planner
-  participant A as Agent
-  participant M as Memory
-  participant B as Permission Broker
-  participant N as Notifications
-  participant L as Activity Log
-
-  U->>R: goal
-  R->>P: create plan
-  P-->>R: scoped plan
-  R->>B: request initial permission
-  B-->>R: approval required or allow
-  R->>A: create agent
-  A->>M: create namespace
-  loop background execution
-    A->>B: evaluate next action
-    B-->>A: allow, ask, deny, or pause
-    A->>L: write step event
-  end
-  A->>N: completion or approval needed
-```
-
-## Permission Decision
+## Trust and Restricted Context
 
 ```mermaid
 flowchart TD
-  Action[Proposed Action] --> Classify[Classify Sensitivity]
-  Classify --> Mode{Permission Mode}
-  Mode --> Safe[Safe]
-  Mode --> Balanced[Balanced]
-  Mode --> Autonomous[Autonomous]
-  Safe --> AskAll[Ask for nearly every action]
-  Balanced --> AskImportant[Ask for important actions]
-  Autonomous --> Policy[Allow within explicit scope]
-  AskAll --> Decision{Decision}
-  AskImportant --> Decision
-  Policy --> Decision
-  Decision --> Allow[Allow]
-  Decision --> Ask[Ask User]
-  Decision --> Deny[Deny]
-  Decision --> Pause[Pause Agent]
-  Decision --> Log[Write Audit Event]
-```
-
-## Screen Understanding Boundary
-
-```mermaid
-flowchart LR
-  Screen[Screen Context] --> Policy[Visibility Policy]
-  Policy --> Allowed[Allowed Sources]
-  Policy --> Restricted[Restricted By Default]
-  Allowed --> Desktop[Desktop]
-  Allowed --> Browser[Browser]
-  Allowed --> Gmail[Gmail]
-  Allowed --> YouTube[YouTube]
-  Allowed --> WhatsApp[WhatsApp]
-  Allowed --> Discord[Discord]
-  Allowed --> VSCode[VS Code]
-  Allowed --> Apps[Applications]
-  Restricted --> Passwords[Password Managers]
-  Restricted --> Banking[Banking Apps]
-  Restricted --> Incognito[Incognito Tabs]
+  Screen[Potential desktop context] --> Broker[Context Broker]
+  Broker --> Policy{Visibility policy}
+  Policy -->|Allowed and relevant| Min[Minimum required context]
+  Policy -->|Restricted or uncertain| Block[Block or ask user]
+  Min --> UserAction[Explicit user invocation]
+  UserAction --> Lens[Contextual assistance]
+  Lens --> Result[Grounded result with provenance]
+  Result --> Save{User asks to save?}
+  Save -->|Yes| Memory[Scoped memory with source]
+  Save -->|No| Ephemeral[Ephemeral processing]
+  Block --> Notice[Explain limitation]
 ```
 
 ## Trust Surface
 
-```mermaid
-flowchart TD
-  Runtime[Runtime Core] --> Sees[What Cove Sees]
-  Runtime --> Remembers[What Cove Remembers]
-  Runtime --> Controls[What Cove Controls]
-  Runtime --> Acting[What Is Acting Now]
-  Sees --> Dashboard[Trust Dashboard]
-  Remembers --> Dashboard
-  Controls --> Dashboard
-  Acting --> Dashboard
-  Dashboard --> ActivityLog[Activity Log]
-  Dashboard --> KillSwitch[Kill Switch]
-  Dashboard --> PermissionControls[Permission Controls]
-```
+The desktop UI should expose:
+- What Cove is currently using as context.
+- Which mission or task is active.
+- What Cove intends to do next.
+- Which permission rule applies.
+- Whether an outcome is verified.
+- What has been stored in memory.
+- How to pause, cancel, or stop execution.
+
+The user-facing activity history and security audit log serve different purposes: one explains work; the other records security-relevant events.
