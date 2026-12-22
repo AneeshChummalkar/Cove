@@ -2,6 +2,14 @@
 
 This directory contains implementation notes, product requirements, architecture references, and user-facing documentation drafts.
 
+## Current project context
+
+- [Founder decisions and verified baseline](../PROJECT_CONTEXT.md)
+- [GPT-6 Astra capabilities and Cove comparison](../research/gpt-6-astra-cove-comparison.md)
+- [Post-freeze roadmap: May 2027 onward](post-freeze-roadmap.md)
+
+These dated references distinguish the latest founder direction from older specifications and unimplemented plans.
+
 ## Initial Documentation Set
 
 - Desktop runtime architecture: `../desktop/README.md`
@@ -23,7 +31,7 @@ This directory contains implementation notes, product requirements, architecture
 ## Documentation Principles
 
 - Treat the desktop runtime as the product
-- Keep website docs focused on support flows
+- Treat the website as the commercial and onboarding surface, including support flows
 - Document permissions before tools
 - Document security decisions as product behavior
 - Keep agent execution auditable and interruptible

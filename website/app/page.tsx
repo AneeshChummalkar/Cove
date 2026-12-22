@@ -1,36 +1,11 @@
 import Link from "next/link";
-import CoveSimulation from "./components/CoveSimulation";
 
-export default function Home() {
-  return (
-    <div className="page">
-      <section className="hero">
-        <div className="hero-copy">
-          <p className="eyebrow">Desktop-first personal AI runtime</p>
-          <h1>Cove</h1>
-          <p className="lead">
-            A private, voice-first AI runtime for your computer. Cove runs on
-            Windows and macOS, handles immediate tasks, and hosts persistent
-            agents with clear permissions.
-          </p>
-          <div className="actions">
-            <Link href="/download" className="button primary">
-              <span className="icon download" aria-hidden="true" />
-              Download Cove
-            </Link>
-            <Link href="/security" className="button secondary">
-              <span className="icon shield" aria-hidden="true" />
-              Security settings
-            </Link>
-          </div>
-          <div className="hero-signals" aria-label="Cove capabilities">
-            <span>Voice-first</span>
-            <span>Permissioned</span>
-            <span>Agent-ready</span>
-          </div>
-        </div>
-        <CoveSimulation />
-      </section>
-    </div>
-  );
-}
+function CoveMark() { return <span className="cove-mark" aria-hidden="true"><i /><i /><i /></span>; }
+
+function HeroProduct() { return <div className="hero-product" aria-label="Cove desktop product preview"><div className="product-menubar"><span>● ● ●</span><span>Tuesday, 10:38</span></div><div className="product-notch"><CoveMark /><strong>Cove</strong><span className="product-notch-state">Ready</span></div><div className="product-app"><aside className="product-rail"><CoveMark /><span className="rail-active" /><span /><span /><span /></aside><section className="product-workspace"><header><div><small>WORKSPACE</small><strong>Tuesday</strong></div><button type="button">New task</button></header><div className="product-question"><CoveMark /><div><p>Prepare me for my 2 PM product review</p><small>Calendar · Notes · Drive</small></div><kbd>↵</kbd></div><article className="product-result"><div className="result-top"><span>Product review</span><em>Complete</em></div><h3>You&apos;re ready for the conversation.</h3><p>I pulled together the latest decisions, open questions and the three things that need your call.</p><div className="product-check"><span>01</span><p>Review brief saved to <b>Product / Q3</b></p><em>Open</em></div><div className="product-check"><span>02</span><p>Two open decisions highlighted</p><em>View</em></div><div className="product-check"><span>03</span><p>Calendar context added</p><em>Done</em></div></article></section><aside className="product-context"><p>CONTEXT</p><article><b>Today</b><span>2 meetings</span></article><article><b>Product</b><span>7 recent files</span></article><article><b>Priority</b><span>Review brief</span></article></aside></div></div>; }
+
+function LensProduct() { return <div className="lens-product"><div className="lens-document"><div className="lens-doc-top"><span>Quarterly overview.pdf</span><i>•••</i></div><div className="lens-line long"/><div className="lens-line"/><div className="lens-chart"><i className="chart-a"/><i className="chart-b"/><i className="chart-c"/><i className="chart-d"/><i className="chart-e"/></div><div className="lens-line medium"/><div className="lens-line long"/></div><aside className="lens-popover"><div><CoveMark /><span>Explain this chart</span></div><h3>Growth is becoming concentrated.</h3><p>North America accounts for most of the increase. A slower quarter there would materially change the forecast.</p><div className="lens-actions"><button>Explain simply</button><button>Show scenarios</button></div></aside></div>; }
+
+const moments = [["Bring work together", "Ask Cove to turn the things you already have—files, tabs, notes and calendar—into a useful next step."], ["Understand what is in front of you", "Open Cove Lens on a chart, document, error or concept to get a clear explanation without leaving the work."], ["Hand off the repeatable parts", "Save a reviewed workflow and let Cove handle the steps that should not need your attention every time."]];
+
+export default function Home() { return <div className="page cove-home"><section className="cove-hero shell"><p className="eyebrow">Cove for your computer</p><h1>Work moves faster when your computer understands the context.</h1><p className="hero-sub">Cove brings your tools, files and next steps into one quiet place—so you can move from a thought to finished work without starting over.</p><div className="actions centered-actions"><Link className="button primary" href="/download">Get Cove</Link><Link className="button subtle" href="#how-it-works">See how it works</Link></div><HeroProduct /></section><section className="cove-intro section" id="how-it-works"><div className="shell split-copy"><div><p className="eyebrow">A better way to work</p><h2 className="section-title">Cove stays close to the work, not in the way of it.</h2></div><p className="section-intro">A named companion in the notch for the quick moments. A considered workspace for the deeper ones. Text or voice when you ask; a clear result when the work is done.</p></div></section><section className="cove-flow"><div className="shell"><div className="flow-steps"><span>01 · Ask</span><span>02 · Follow</span><span>03 · Finish</span></div><div className="flow-panel"><div className="flow-copy"><p className="eyebrow">A task has a shape</p><h2>Ask once. Keep the full thread.</h2><p>Cove gathers the context you approve, shows its plan, and keeps the result, sources and next actions in the same place.</p><Link className="text-link" href="/features">Explore the workspace →</Link></div><div className="flow-task"><div className="task-heading"><CoveMark /><span>Prepare my afternoon</span><em>Working</em></div><div className="task-item"><i/>Review calendar changes <b>Done</b></div><div className="task-item"><i/>Summarize new meeting notes <b>Done</b></div><div className="task-item current"><i/>Draft a priority list <b>In progress</b></div><div className="task-controls"><button>Stop</button><button>View activity</button></div></div></div></div></section><section className="cove-lens section"><div className="shell lens-layout"><div className="lens-copy"><p className="eyebrow">Cove Lens</p><h2 className="section-title">Point at something. Understand it.</h2><p className="section-intro">Open a focused explanation over a document, diagram, term, chart or error. Ask for the why, the numbers, the risk or the next move.</p><Link className="text-link" href="/features">Meet Cove Lens →</Link></div><LensProduct /></div></section><section className="section moments-section"><div className="shell"><p className="eyebrow">Made for the whole day</p><h2 className="section-title">One companion. Many kinds of work.</h2><div className="moments-grid">{moments.map(([title,body],index)=><article key={title}><span>0{index + 1}</span><div className={`moment-art art-${index + 1}`}><i/><i/><i/></div><h3>{title}</h3><p>{body}</p></article>)}</div></div></section><section className="cove-privacy"><div className="shell"><div><p className="eyebrow">Privacy & Security</p><h2>Your context should feel personal.</h2></div><div><p>Cove makes its mode clear: local intelligence, online information or cloud intelligence. You choose what it can access and when it can act.</p><Link className="text-link" href="/security">Explore privacy and security →</Link></div></div></section><section className="final-cta section"><div className="shell"><p className="eyebrow">Cove is ready when you are</p><h2>Make room for the work that matters.</h2><div className="actions centered-actions"><Link className="button primary" href="/download">Get Cove</Link><Link className="button subtle" href="/pricing">View pricing</Link></div></div></section></div>; }
