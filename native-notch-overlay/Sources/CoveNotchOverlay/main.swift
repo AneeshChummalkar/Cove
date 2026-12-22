@@ -758,7 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       frame: capsuleView.bounds
     )
     processingBorderView.autoresizingMask = [.width, .height]
-    processingBorderView.updateFromCurrentPresentationBounds()
+    processingBorderView.updateFromCurrentBounds()
     processingBorderView.setTone(.idle)
     capsuleView.addSubview(processingBorderView, positioned: .above, relativeTo: nil)
 
@@ -1134,7 +1134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let frame = panelFrame(for: overlayState, metrics: metrics)
 
     panel.setFrame(frame, display: true, animate: false)
-    syncProcessingBorderToCurrentPresentation()
+    syncProcessingBorderToCurrentBounds()
     springFrame = SpringFrame(frame)
     logPanelFrame(frame, reason: "screen changed")
   }
@@ -1209,7 +1209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       self.springFrame = frame
       panel.setFrame(frame.rect, display: true, animate: false)
-      self.syncProcessingBorderToCurrentPresentation()
+      self.syncProcessingBorderToCurrentBounds()
 
       let remainingDistance =
         abs(frame.x - target.x) +
@@ -1224,7 +1224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       if remainingDistance < 0.7 && remainingVelocity < 0.7 {
         panel.setFrame(targetFrame, display: true, animate: false)
-        self.syncProcessingBorderToCurrentPresentation()
+        self.syncProcessingBorderToCurrentBounds()
         self.springFrame = target
         self.springVelocity = SpringFrame(NSRect.zero)
         self.hoverInteraction.animationDidSettle(
@@ -1239,19 +1239,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     RunLoop.main.add(timer, forMode: .common)
   }
 
-  private func syncProcessingBorderToCurrentPresentation() {
+  private func syncProcessingBorderToCurrentBounds() {
     guard
       let capsuleView,
       let processingBorderView
     else { return }
 
     capsuleView.layoutSubtreeIfNeeded()
-    let currentBounds = capsuleView.layer?.presentation()?.bounds ?? capsuleView.bounds
+    let currentBounds = capsuleView.bounds
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     processingBorderView.frame = currentBounds
-    processingBorderView.updateFromCurrentPresentationBounds()
+    processingBorderView.updateFromCurrentBounds()
     CATransaction.commit()
   }
 

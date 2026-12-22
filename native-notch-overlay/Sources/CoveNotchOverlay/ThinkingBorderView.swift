@@ -41,6 +41,8 @@ final class ThinkingBorderView: NSView {
   private var tone: ThinkingBorderTone?
   private var bloomPerimeter: CGFloat = 0
   private var highlightPerimeter: CGFloat = 0
+  private var renderedBounds: CGRect?
+  private var renderedCornerRadius: CGFloat?
   private var orbitEpoch: CFTimeInterval?
   private(set) var renderMode: ThinkingBorderRenderMode = .hidden
   private(set) var renderedHighlightColors: [NSColor] = []
@@ -64,16 +66,17 @@ final class ThinkingBorderView: NSView {
 
   override func layout() {
     super.layout()
-    updateFromCurrentPresentationBounds()
+    updateFromCurrentBounds()
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     nil
   }
 
-  func updateFromCurrentPresentationBounds() {
-    let currentBounds = layer?.presentation()?.bounds ?? bounds
-    updateLayerGeometry(notchBounds: currentBounds)
+  func updateFromCurrentBounds() {
+    // The panel spring updates real view frames on every tick. Presentation
+    // layers can still describe the preceding transaction, including at rest.
+    updateLayerGeometry(notchBounds: bounds)
   }
 
   func setTone(_ nextTone: ThinkingBorderTone?) {
@@ -213,18 +216,20 @@ final class ThinkingBorderView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
 
-    let presentationBounds = bounds
-    let presentationCornerRadius = superview?.layer?.presentation()?.cornerRadius
-      ?? superview?.layer?.cornerRadius
+    let currentCornerRadius = superview?.layer?.cornerRadius
       ?? min(notchBounds.width, notchBounds.height) / 2
     let cornerRadius = min(
-      presentationCornerRadius,
+      currentCornerRadius,
       min(notchBounds.width, notchBounds.height) / 2
     )
+    guard renderedBounds != notchBounds || renderedCornerRadius != cornerRadius else { return }
+    renderedBounds = notchBounds
+    renderedCornerRadius = cornerRadius
+
     layer?.cornerRadius = cornerRadius
     layer?.cornerCurve = .continuous
-    bloomContainerLayer.frame = presentationBounds
-    highlightContainerLayer.frame = presentationBounds
+    bloomContainerLayer.frame = notchBounds
+    highlightContainerLayer.frame = notchBounds
 
     let bloomWidth: CGFloat = 2.8
     let highlightWidth: CGFloat = 1.05
@@ -250,27 +255,25 @@ final class ThinkingBorderView: NSView {
       rect: highlightRect,
       radius: highlightRadius
     )
-    let geometryChanged = abs(bloomPerimeter - nextBloomPerimeter) > 0.5
-      || abs(highlightPerimeter - nextHighlightPerimeter) > 0.5
     bloomPerimeter = nextBloomPerimeter
     highlightPerimeter = nextHighlightPerimeter
 
     updateSegmentGeometry(
       bloomSegmentLayers,
-      frame: presentationBounds,
+      frame: notchBounds,
       path: bloomPath,
       lineWidth: bloomWidth,
       perimeter: bloomPerimeter
     )
     updateSegmentGeometry(
       highlightSegmentLayers,
-      frame: presentationBounds,
+      frame: notchBounds,
       path: highlightPath,
       lineWidth: highlightWidth,
       perimeter: highlightPerimeter
     )
 
-    if geometryChanged && renderMode == .orbitingFourColorIdentity {
+    if renderMode == .orbitingFourColorIdentity {
       startOrbitingIfNeeded(forceRestart: true)
     }
   }
