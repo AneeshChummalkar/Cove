@@ -3,6 +3,139 @@ import XCTest
 @testable import CoveNotchOverlay
 
 final class StructuredLocalActionTests: XCTestCase {
+  @MainActor
+  func testSubmissionSafetyAndRequestIdentity() async {
+    var opened: [String] = []
+    let conversation = ConversationViewModel(request: { _ in "Conversation" })
+    let presentation = fastPresentation(openResolver: { target in
+      opened.append(target)
+      return .status("Opened")
+    })
+    let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
+      conversationViewModel: conversation,
+      taskPresentationViewModel: presentation,
+      localActionPlanner: StubLocalActionPlanner(plan: .actions([
+        .init(tool: .openApplication, target: "Safari")
+      ])),
+      isCoveLocalSelected: { true })
+    for input in ["What was the last application I asked you to open?",
+                  "Why did you open Terminal?", "Can you explain what Safari does?",
+                  "Safari.", "Do something with Spotify.", "Open that application.",
+                  "Open and Spotify.", "Open Safari then.", "Open Safari, then.",
+                  "Open Safari and then.", "Open Safari and the other browser.",
+                  "Open that application and Spotify.",
+                  "Do something with Spotify and Terminal.",
+                  "Open Spotify, then perform an unsupported operation.",
+                  "Calculate 125 multiplied by 8 and summarize a PDF.",
+                  "", "open ;", "Open Safari; nonsense", "Open Safari and", "Write a Python program.",
+                  "Open Safari and create a presentation."] {
+      coordinator.submit(input)
+      try? await Task.sleep(nanoseconds: 10_000_000)
+      XCTAssertEqual(opened, [], input)
+    }
+    XCTAssertEqual(conversation.state, .response("Cove doesn't currently support writing programs, summarizing PDFs, or creating presentations. No desktop actions were run."))
+    let requestID = UUID()
+    coordinator.submit("Open Safari", requestID: requestID)
+    try? await Task.sleep(nanoseconds: 15_000_000)
+    coordinator.submit("Open Safari", requestID: requestID)
+    try? await Task.sleep(nanoseconds: 15_000_000)
+    XCTAssertEqual(opened, ["Safari"])
+    coordinator.submit("Open Safari")
+    try? await Task.sleep(nanoseconds: 15_000_000)
+    XCTAssertEqual(opened, ["Safari", "Safari"])
+    coordinator.submit("Open Safari, open Finder and calculate 125 multiplied by 8.")
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    XCTAssertEqual(Array(opened.suffix(2)), ["Safari", "Finder"])
+    coordinator.submit("Open YouTube and GitHub")
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    XCTAssertEqual(Array(opened.suffix(2)), ["Youtube", "Github"])
+    coordinator.submit("Open GitHub, then open Terminal")
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    XCTAssertEqual(Array(opened.suffix(2)), ["Github", "Terminal"])
+  }
+
+  @MainActor
+  func testMixedSequencePreservesFailureAndDoesNotRepeatDelivery() async {
+    var targets: [String] = []
+    let presentation = fastPresentation(openResolver: { target in
+      targets.append(target)
+      return target == "Safari" ? .error("Launch failed") : .status("Opened")
+    })
+    let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
+      conversationViewModel: ConversationViewModel(),
+      taskPresentationViewModel: presentation, isCoveLocalSelected: { false })
+    let id = UUID()
+    coordinator.submit("Open Safari; open Terminal", requestID: id)
+    try? await Task.sleep(nanoseconds: 10_000_000)
+    XCTAssertEqual(presentation.state, .failure("Launch failed"))
+    coordinator.submit("Open Safari; open Terminal", requestID: id)
+    try? await Task.sleep(nanoseconds: 130_000_000)
+    XCTAssertEqual(targets, ["Safari", "Terminal"])
+    XCTAssertEqual(IntentRouter().route("Open Safari and calculate 125 multiplied by 8"),
+                   .tasks([.openApp("Safari"), .calculation("calculate 125 * 8")]))
+  }
+
+  @MainActor
+  func testSecondActionFailureIsNotReportedAsSuccess() async {
+    var targets: [String] = []
+    let presentation = fastPresentation(openResolver: { target in
+      targets.append(target)
+      return target == "Terminal" ? .error("Terminal failed") : .status("Safari opened")
+    })
+    let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
+      conversationViewModel: ConversationViewModel(),
+      taskPresentationViewModel: presentation, isCoveLocalSelected: { false })
+    let id = UUID()
+    coordinator.submit("Open Safari and open Terminal", requestID: id)
+    coordinator.submit("Open Safari and open Terminal", requestID: id)
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    XCTAssertEqual(targets, ["Safari", "Terminal"])
+    XCTAssertEqual(presentation.state, .failure("Terminal failed"))
+  }
+
+  @MainActor
+  func testRegisteredTargetsArePreflightedAtomically() async {
+    let registry = UniversalOpenResolver(
+      applications: ["Safari", "Finder", "Spotify", "Google Chrome"].map {
+        (name: $0, url: URL(fileURLWithPath: "/Applications/\($0).app"))
+      }, homeDirectory: URL(fileURLWithPath: "/nonexistent"), openURL: { _ in
+        XCTFail("Preflight must not open anything")
+        return false
+      })
+    var opened: [String] = []
+    let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { registry.isRegisteredTarget($0, applicationOnly: $1) },
+      conversationViewModel: ConversationViewModel(request: { _ in "Conversation" }),
+      taskPresentationViewModel: fastPresentation(openResolver: {
+        opened.append($0); return .status("Opened")
+      }), isCoveLocalSelected: { false })
+    for input in ["Open Safari and an unsupported operation.",
+                  "Open Safari and write a Python program.",
+                  "Open Finder then perform an unsupported operation.",
+                  "Open Safari and an unknown application.",
+                  "Open Safari, Spotify and an unknown target.",
+                  "Open unknown and Safari", "Open Safari and unknown",
+                  "Open Safari and", "Open Safari; unknown"] {
+      coordinator.submit(input)
+      try? await Task.sleep(nanoseconds: 10_000_000)
+      XCTAssertEqual(opened, [], input)
+    }
+    coordinator.submit("Open chrome and Safari and Spotify")
+    try? await Task.sleep(nanoseconds: 30_000_000)
+    XCTAssertEqual(opened, ["Chrome", "Safari", "Spotify"])
+    XCTAssertFalse(registry.isRegisteredTarget("Safar", applicationOnly: true))
+    XCTAssertTrue(registry.isRegisteredTarget("chrome", applicationOnly: true))
+  }
+
   func testStructuredSchemaConvertsEverySupportedToolToExistingTaskTypes() throws {
     let requests: [StructuredLocalActionRequest] = [
       .init(tool: .openApplication, target: "Safari"),
@@ -122,6 +255,9 @@ final class StructuredLocalActionTests: XCTestCase {
     var states: [TaskPresentationState] = []
     let cancellable = presentation.$state.sink { states.append($0) }
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
       conversationViewModel: conversation,
       taskPresentationViewModel: presentation,
       localActionPlanner: planner,
@@ -156,6 +292,9 @@ final class StructuredLocalActionTests: XCTestCase {
       .error("Safari couldn't be opened.")
     })
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
       conversationViewModel: conversation,
       taskPresentationViewModel: presentation,
       localActionPlanner: planner,
@@ -181,6 +320,9 @@ final class StructuredLocalActionTests: XCTestCase {
       return .status("Done")
     })
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
       conversationViewModel: ConversationViewModel(request: { _ in "Done" }),
       taskPresentationViewModel: presentation,
       localActionPlanner: planner,
@@ -211,6 +353,9 @@ final class StructuredLocalActionTests: XCTestCase {
     )
     let presentation = fastPresentation(openResolver: { _ in .status("Unexpected") })
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
       conversationViewModel: conversation,
       taskPresentationViewModel: presentation,
       localActionPlanner: planner,
@@ -239,6 +384,9 @@ final class StructuredLocalActionTests: XCTestCase {
       failureDisplayDurationNanoseconds: 100_000_000
     )
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
       conversationViewModel: conversation,
       taskPresentationViewModel: fastPresentation(openResolver: { _ in .status("Unexpected") }),
       localActionPlanner: FailingLocalActionPlanner(),
@@ -266,6 +414,9 @@ final class StructuredLocalActionTests: XCTestCase {
       responseDisplayDuration: { _ in 100_000_000 }
     )
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
       conversationViewModel: conversation,
       taskPresentationViewModel: fastPresentation(openResolver: { _ in .status("Unexpected") }),
       localActionPlanner: planner,
@@ -289,6 +440,9 @@ final class StructuredLocalActionTests: XCTestCase {
       return .status("\(target) Opened")
     })
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "finder", "terminal", "spotify", "youtube", "github"].contains(target.lowercased())
+      },
       conversationViewModel: ConversationViewModel(),
       taskPresentationViewModel: presentation,
       localActionPlanner: planner,

@@ -4,6 +4,25 @@ import XCTest
 final class IntentRouterTests: XCTestCase {
   private let router = IntentRouter()
 
+  func testQuestionsAndUnsupportedInputsCannotAuthorizeActions() {
+    for input in ["What was the last application I asked you to open?",
+                  "Can you explain what Safari does?", "Why did you open Terminal?",
+                  "Which websites can you open?", "Write a Python program.",
+                  "Summarize this PDF.", "Create a presentation.", "Safari.",
+                  "Do something with Spotify.", "Open that application.", "", "open ;"] {
+      XCTAssertEqual(router.route(input), .conversation, input)
+    }
+    for input in ["What was the last application I asked you to open?",
+                  "Can you explain what Safari does?", "Explain recursion."] {
+      XCTAssertFalse(router.permitsActionPlanning(input), input)
+    }
+  }
+
+  func testCommaThenPreservesExplicitTargets() {
+    XCTAssertEqual(router.route("Open GitHub, then open Terminal."),
+                   .tasks([.openApp("Github"), .openApp("Terminal")]))
+  }
+
   func testWeatherRoutesToLiveInformationTask() {
     XCTAssertEqual(
       router.route("weather"),

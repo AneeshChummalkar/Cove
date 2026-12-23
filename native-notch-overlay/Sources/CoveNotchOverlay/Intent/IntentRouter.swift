@@ -87,39 +87,52 @@ struct IntentRouter {
     capability(for: routeByDeterministicPriority(input))
   }
 
+  func unsupportedResponse(for input: String) -> String? {
+    let pattern = #"\b(?:write (?:a |an )?(?:python|program|script)|summarize (?:this |a |the )?pdf|create (?:a |the )?presentation)\b"#
+    guard input.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+    return "Cove doesn't currently support writing programs, summarizing PDFs, or creating presentations. No desktop actions were run."
+  }
+
+  /// Model planning may interpret a command, but cannot turn a question into one.
+  func permitsActionPlanning(_ input: String) -> Bool {
+    let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard normalizedCommand(text).range(of: #"\b(?:and|then)$"#, options: .regularExpression) == nil else { return false }
+    guard text.rangeOfCharacter(from: .controlCharacters) == nil,
+          !text.contains(";"), !text.contains("that application"),
+          !text.contains("that app"), !text.contains("do something"),
+          !normalizedCommand(text).hasSuffix("open"),
+          !text.contains(" and "), !text.contains(","), !text.contains(" then ") else { return false }
+    return text.range(
+      of: #"^(?:please\s+|(?:could|can|would) you\s+(?:please\s+)?)?(?:open|launch|start|quit|close|exit|stop|play|search|restart|shutdown|lock|create|rename|move|copy|delete|duplicate|compress|set|increase|decrease|enable|disable|turn|bring up)\s+"#,
+      options: .regularExpression
+    ) != nil
+  }
+
   private func routeByDeterministicPriority(_ input: String) -> CoveIntent {
+    guard normalizedCommand(input).range(of: #"\b(?:and|then)$"#, options: .regularExpression) == nil else { return .conversation }
+    guard unsupportedResponse(for: input) == nil else { return .conversation }
+    guard input.rangeOfCharacter(from: .controlCharacters.subtracting(.newlines)) == nil else {
+      return .conversation
+    }
+    // Explicit clause boundaries never inherit a verb. Validate every clause before
+    // returning any tasks; an unrecognized clause rejects the whole instruction.
+    let clauses = input.replacingOccurrences(
+      of: #"\s+(?:and(?:\s+then)?|then)\s+(?=(?:open|quit|play|calculate|write|summarize|create|increase|decrease)\b)|,\s*(?:then\s+)?(?=(?:open|quit|play|calculate|perform)\b)|;|\n|\.\s+(?=[A-Za-z])"#,
+      with: "\n", options: [.regularExpression, .caseInsensitive])
+      .components(separatedBy: "\n")
+    if clauses.count > 1 {
+      var tasks: [TaskType] = []
+      for clause in clauses {
+        switch routeByDeterministicPriority(clause) {
+        case .task(let task): tasks.append(task)
+        case .tasks(let nested): tasks.append(contentsOf: nested)
+        case .conversation: return .conversation
+        }
+      }
+      return .tasks(tasks)
+    }
     if let compoundApplicationIntent = compoundApplicationIntent(in: input) {
       return compoundApplicationIntent
-    }
-
-    let commandInputs = input
-      .replacingOccurrences(
-        of: #"\s+and\s+then\s+"#,
-        with: "\n",
-        options: [.regularExpression, .caseInsensitive]
-      )
-      .components(separatedBy: CharacterSet(charactersIn: ".;\n"))
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-
-    if commandInputs.count > 1 {
-      let sharedCommand = commandPrefix(in: commandInputs[0])
-      let intents = commandInputs.enumerated().map { index, commandInput in
-        let normalizedCommand: String
-        if index > 0, let sharedCommand, commandPrefix(in: commandInput) == nil {
-          normalizedCommand = "\(sharedCommand) \(commandInput)"
-        } else {
-          normalizedCommand = commandInput
-        }
-        return routeSingleCommand(normalizedCommand)
-      }
-      let tasks = intents.compactMap { intent -> TaskType? in
-        guard case .task(let task) = intent else { return nil }
-        return task
-      }
-      if tasks.count == commandInputs.count {
-        return .tasks(tasks)
-      }
     }
 
     return routeSingleCommand(input)
@@ -157,10 +170,11 @@ struct IntentRouter {
         options: [.regularExpression, .caseInsensitive]
       )
       .replacingOccurrences(
-        of: #"\s*,\s*|\s+and\s+"#,
+        of: #"\s*,\s*(?:then\s+)?|\s+and\s+"#,
         with: "\n",
         options: [.regularExpression, .caseInsensitive]
       )
+    var invalidTarget = false
     let taskTargets = targetsInput
       .components(separatedBy: "\n")
       .compactMap { target -> TaskType? in
@@ -173,13 +187,14 @@ struct IntentRouter {
           break
         }
 
-        guard !target.isEmpty else { return nil }
+        guard isExplicitTarget(target) else { invalidTarget = true; return nil }
         if let lifecycleTask = lifecycleTask(in: normalizedCommand(target)) {
           return lifecycleTask
         }
         return targetAction.task(for: applicationName(from: target))
       }
 
+    if invalidTarget { return .conversation }
     guard taskTargets.count > 1 else { return nil }
     return .tasks(taskTargets)
   }
@@ -210,8 +225,10 @@ struct IntentRouter {
       return .task(applicationTask)
     }
 
-    if calculator.isCalculationRequest(trimmedInput) {
-      return .task(.calculation(trimmedInput))
+    let calculationInput = trimmedInput.replacingOccurrences(
+      of: "multiplied by", with: "*", options: .caseInsensitive)
+    if calculator.isCalculationRequest(calculationInput) {
+      return .task(.calculation(calculationInput))
     }
 
     for command in ["play ", "search "] where normalizedInput.hasPrefix(command) {
@@ -282,8 +299,16 @@ struct IntentRouter {
 
     let target = input.dropFirst(prefix.count)
       .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !target.isEmpty else { return nil }
+    guard isExplicitTarget(String(target)) else { return nil }
     return ApplicationCommand(prefix).task(for: applicationName(from: target))
+  }
+
+  private func isExplicitTarget(_ target: String) -> Bool {
+    let text = normalizedCommand(target)
+    guard !text.isEmpty, text.count <= 200 else { return false }
+    return !["that application", "that app", "it", "something", "the target", "the other browser", "and spotify"].contains(text)
+      && text.range(of: #"[;\n]|\b(?:explain|write|summarize|why|what|calculate|play|search|create|perform|and|then)\b"#,
+                    options: .regularExpression) == nil
   }
 
   private func applicationName(from target: String) -> String {
