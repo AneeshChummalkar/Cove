@@ -6,6 +6,7 @@ final class PromptSubmissionCoordinator {
 
   var onLocalActionPresentationStarted: (() -> Void)?
 
+  private let validateTarget: (String, Bool) -> Bool
   private let intentRouter: IntentRouter
   private let conversationViewModel: ConversationViewModel
   private let taskPresentationViewModel: TaskPresentationViewModel
@@ -14,12 +15,16 @@ final class PromptSubmissionCoordinator {
   private let liveInformationFollowUpResolver: LiveInformationFollowUpResolver
   private let isCoveLocalSelected: IsCoveLocalSelected
   private let diagnosticsLog: (String) -> Void
+  private var submittedRequests: [UUID: CoveIntent] = [:]
   private var planningTask: Task<Void, Never>?
   private var pendingClarification: ActionClarification?
   private var lastLiveInformationRequest: LiveInformationRequest?
 
   init(
     intentRouter: IntentRouter = IntentRouter(),
+    validateTarget: @escaping (String, Bool) -> Bool = { target, applicationOnly in
+      UniversalOpenResolver.live().isRegisteredTarget(target, applicationOnly: applicationOnly)
+    },
     conversationViewModel: ConversationViewModel,
     taskPresentationViewModel: TaskPresentationViewModel,
     localActionPlanner: any LocalActionPlanning = CoveLocalActionPlanner(),
@@ -30,6 +35,7 @@ final class PromptSubmissionCoordinator {
       SettingsStore.shared.aiProvider == .coveLocal
     }
   ) {
+    self.validateTarget = validateTarget
     self.intentRouter = intentRouter
     self.conversationViewModel = conversationViewModel
     self.taskPresentationViewModel = taskPresentationViewModel
@@ -45,9 +51,15 @@ final class PromptSubmissionCoordinator {
   }
 
   @discardableResult
-  func submit(_ input: String) -> CoveIntent {
+  func submit(_ input: String, requestID: UUID = UUID()) -> CoveIntent {
+    if let previous = submittedRequests[requestID] { return previous }
     planningTask?.cancel()
     planningTask = nil
+    if let response = intentRouter.unsupportedResponse(for: input) {
+      submittedRequests[requestID] = .conversation
+      conversationViewModel.presentResponse(response)
+      return .conversation
+    }
     let intent = resolvedClarification(for: input)
       ?? resolvedLiveInformationFollowUp(for: input)
       ?? intentRouter.routeAndLog(input)
@@ -63,6 +75,19 @@ final class PromptSubmissionCoordinator {
       lastLiveInformationRequest = request
     }
 
+    let tasks: [TaskType]
+    switch intent {
+    case .task(let task): tasks = [task]
+    case .tasks(let sequence): tasks = sequence
+    case .conversation: tasks = []
+    }
+    guard preflight(tasks) else {
+      submittedRequests[requestID] = .conversation
+      conversationViewModel.presentResponse("Cove couldn't validate every action or target. No actions were run. Please use registered application names or supported destinations.")
+      return .conversation
+    }
+    submittedRequests[requestID] = intent
+
     switch intent {
     case .task(let task):
       taskPresentationViewModel.present(task)
@@ -77,6 +102,20 @@ final class PromptSubmissionCoordinator {
     }
 
     return intent
+  }
+
+  private func preflight(_ tasks: [TaskType]) -> Bool {
+    tasks.allSatisfy { task in
+      if case .deny = ActionSafetyPolicy().evaluate(task) { return false }
+      switch task {
+      case .openApp(let target): return validateTarget(target, false)
+      case .quitApp(let target): return validateTarget(target, true)
+      case .calculation(let expression):
+        if case .failure = DeterministicCalculator().calculate(expression) { return false }
+        return true
+      default: return true
+      }
+    }
   }
 
   private func resolvedLiveInformationFollowUp(for input: String) -> CoveIntent? {
@@ -130,8 +169,17 @@ final class PromptSubmissionCoordinator {
           guard !Task.isCancelled else { return }
           conversationViewModel.sendMessage(input)
         case .actions(let requests):
+          guard intentRouter.permitsActionPlanning(input) else {
+            guard !Task.isCancelled else { return }
+            conversationViewModel.sendMessage(input)
+            return
+          }
           let tasks = try localActionConverter.validatedTasks(from: requests)
           guard !Task.isCancelled else { return }
+          guard preflight(tasks) else {
+            conversationViewModel.presentResponse("Cove couldn't validate every action or target. No actions were run.")
+            return
+          }
           guard !tasks.isEmpty else {
             conversationViewModel.sendMessage(input)
             return

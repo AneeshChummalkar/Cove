@@ -95,6 +95,22 @@ struct UniversalOpenResolver {
     )
   }
 
+  /// Strict, side-effect-free preflight. Never uses fuzzy matching or search fallback.
+  func isRegisteredTarget(_ rawQuery: String, applicationOnly: Bool = false) -> Bool {
+    let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let key = Self.normalize(query)
+    guard !key.isEmpty, query.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+    if exactApplication(named: key) != nil { return true }
+    if let alias = Self.aliases[key], exactApplication(named: Self.normalize(alias)) != nil { return true }
+    guard !applicationOnly else { return key == "cove" }
+    if key.hasPrefix("play ") || key.hasPrefix("search ") {
+      return query.dropFirst(key.hasPrefix("play ") ? 5 : 7)
+        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
+    return WebsiteResolver.defaultMappings[key] != nil
+      || resolveLocalItem(named: query) != nil
+  }
+
   func resolveAndOpen(_ rawQuery: String) -> TaskResult {
     let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedQuery = Self.normalize(query)

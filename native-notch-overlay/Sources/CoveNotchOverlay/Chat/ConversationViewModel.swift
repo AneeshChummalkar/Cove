@@ -211,6 +211,11 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
+  func presentResponse(_ text: String) {
+    clearPresentation()
+    state = .response(text)
+  }
+
   func beginThinking() {
     presentationTask?.cancel()
     presentationTask = nil
