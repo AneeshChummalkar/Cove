@@ -111,6 +111,14 @@ struct UniversalOpenResolver {
       || resolveLocalItem(named: query) != nil
   }
 
+  /// Opens a previously validated concrete folder, without name/fuzzy/app resolution.
+  func openValidatedFolder(_ url: URL) -> TaskResult {
+    guard url.isFileURL, ActionResultVerifier.isFolder(url) else {
+      return .error("The verified folder is no longer available.")
+    }
+    return open(url, success: "macOS accepted the request to open \(url.lastPathComponent).")
+  }
+
   func resolveAndOpen(_ rawQuery: String) -> TaskResult {
     let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedQuery = Self.normalize(query)

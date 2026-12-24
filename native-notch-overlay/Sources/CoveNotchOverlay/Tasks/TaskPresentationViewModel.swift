@@ -16,18 +16,23 @@ final class TaskPresentationViewModel: ObservableObject {
   private let informationalResultDisplayDurationNanoseconds: UInt64
   private let confirmationTimeoutNanoseconds: UInt64
   private var presentationTask: Task<Void, Never>?
-  private var remainingTasks: [TaskType] = []
+  private let planExecution: PlanExecutionCoordinator
+  private var currentStep: ActionStep?
+
+  var stepOutcomes: [ActionStepOutcome] { planExecution.outcomes }
 
   init(
     executor: TaskExecutor = TaskExecutor(),
     safetyPolicy: ActionSafetyPolicy = ActionSafetyPolicy(),
     confirmationController: ActionConfirmationController? = nil,
+    planExecution: PlanExecutionCoordinator? = nil,
     thinkingDisplayDurationNanoseconds: UInt64 = 650_000_000,
     minimumExecutionDurationNanoseconds: UInt64 = 750_000_000,
     resultDisplayDurationNanoseconds: UInt64 = 1_350_000_000,
     informationalResultDisplayDurationNanoseconds: UInt64 = 5_000_000_000,
     confirmationTimeoutNanoseconds: UInt64 = 15_000_000_000
   ) {
+    self.planExecution = planExecution ?? PlanExecutionCoordinator()
     self.executor = executor
     self.safetyPolicy = safetyPolicy
     self.confirmationController = confirmationController ?? ActionConfirmationController()
@@ -49,10 +54,31 @@ final class TaskPresentationViewModel: ObservableObject {
   func present(_ tasks: [TaskType]) {
     guard !tasks.isEmpty else { return }
 
+    present(.independent(tasks))
+  }
+
+  func present(_ plan: ActionPlan) {
+    do {
+      guard try planExecution.start(plan) else { return }
+    } catch {
+      presentSafetyRejection(error.localizedDescription)
+      return
+    }
     presentationTask?.cancel()
     _ = confirmationController.cancel()
-    remainingTasks = tasks
+    currentStep = nil
     presentNextTask()
+  }
+
+  /// Cancels only work that has not already been dispatched to macOS.
+  func cancelExecution() {
+    presentationTask?.cancel()
+    _ = confirmationController.cancel()
+    planExecution.cancel()
+    currentStep = nil
+    state = .idle
+    activityKind = nil
+    presentationTask = nil
   }
 
   func confirmPendingAction() {
@@ -68,14 +94,16 @@ final class TaskPresentationViewModel: ObservableObject {
   func cancelConfirmation() {
     guard confirmationController.cancel() else { return }
     presentationTask?.cancel()
-    remainingTasks.removeAll()
+    planExecution.cancel()
+    currentStep = nil
     finishPresentation()
   }
 
   func presentSafetyRejection(_ message: String) {
     presentationTask?.cancel()
     _ = confirmationController.cancel()
-    remainingTasks.removeAll()
+    planExecution.cancel()
+    currentStep = nil
     activityKind = .systemAction
     state = .failure(message)
     let resultDuration = resultDisplayDurationNanoseconds
@@ -87,12 +115,12 @@ final class TaskPresentationViewModel: ObservableObject {
   }
 
   private func presentNextTask() {
-    guard !remainingTasks.isEmpty else {
+    guard let step = planExecution.nextStep() else {
       finishPresentation()
       return
     }
-
-    let task = remainingTasks.removeFirst()
+    currentStep = step
+    let task = step.task
     activityKind = Self.activityKind(for: task)
 
     switch safetyPolicy.evaluate(task) {
@@ -109,7 +137,8 @@ final class TaskPresentationViewModel: ObservableObject {
         try? await Task.sleep(nanoseconds: timeout)
         guard let self, !Task.isCancelled else { return }
         _ = confirmationController.cancel()
-        remainingTasks.removeAll()
+        planExecution.cancel()
+        currentStep = nil
         finishPresentation()
       }
     case .allow:
@@ -149,7 +178,8 @@ final class TaskPresentationViewModel: ObservableObject {
     guard !Task.isCancelled else { return }
 
     let executionStartedAt = DispatchTime.now().uptimeNanoseconds
-    let result = await operation()
+    guard let step = currentStep,
+          let result = await planExecution.execute(step, operation: operation) else { return }
     let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
     if executionElapsed < minimumExecutionDurationNanoseconds {
       try? await Task.sleep(

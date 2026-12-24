@@ -97,6 +97,10 @@ struct StructuredLocalActionConverter {
     self.safetyPolicy = safetyPolicy
   }
 
+  func actionPlan(from requests: [StructuredLocalActionRequest], id: UUID = UUID()) throws -> ActionPlan {
+    .independent(try validatedTasks(from: requests), id: id)
+  }
+
   func validatedTasks(from requests: [StructuredLocalActionRequest]) throws -> [TaskType] {
     guard !requests.isEmpty else { return [] }
 

@@ -55,6 +55,17 @@ final class PromptSubmissionCoordinator {
     if let previous = submittedRequests[requestID] { return previous }
     planningTask?.cancel()
     planningTask = nil
+    // A fresh submission supersedes undispatched work on either presentation path.
+    taskPresentationViewModel.cancelExecution()
+    conversationViewModel.clearPresentation()
+    if let name = intentRouter.folderWorkflowName(in: input) {
+      let plan = ActionPlan.createAndOpenFolder(name, id: requestID)
+      let intent = CoveIntent.tasks(plan.steps.map(\.task))
+      submittedRequests[requestID] = intent
+      pendingClarification = nil
+      taskPresentationViewModel.present(plan)
+      return intent
+    }
     if let response = intentRouter.unsupportedResponse(for: input) {
       submittedRequests[requestID] = .conversation
       conversationViewModel.presentResponse(response)
@@ -105,16 +116,11 @@ final class PromptSubmissionCoordinator {
   }
 
   private func preflight(_ tasks: [TaskType]) -> Bool {
-    tasks.allSatisfy { task in
-      if case .deny = ActionSafetyPolicy().evaluate(task) { return false }
-      switch task {
-      case .openApp(let target): return validateTarget(target, false)
-      case .quitApp(let target): return validateTarget(target, true)
-      case .calculation(let expression):
-        if case .failure = DeterministicCalculator().calculate(expression) { return false }
-        return true
-      default: return true
-      }
+    do {
+      try PlanValidator().validateRegisteredTargets(tasks, using: validateTarget)
+      return true
+    } catch {
+      return false
     }
   }
 
@@ -174,7 +180,8 @@ final class PromptSubmissionCoordinator {
             conversationViewModel.sendMessage(input)
             return
           }
-          let tasks = try localActionConverter.validatedTasks(from: requests)
+          let actionPlan = try localActionConverter.actionPlan(from: requests)
+          let tasks = actionPlan.steps.map(\.task)
           guard !Task.isCancelled else { return }
           guard preflight(tasks) else {
             conversationViewModel.presentResponse("Cove couldn't validate every action or target. No actions were run.")
@@ -186,7 +193,7 @@ final class PromptSubmissionCoordinator {
           }
           conversationViewModel.clearPresentation()
           onLocalActionPresentationStarted?()
-          taskPresentationViewModel.present(tasks)
+          taskPresentationViewModel.present(actionPlan)
         }
       } catch let error as StructuredLocalActionError {
         guard !Task.isCancelled else { return }
