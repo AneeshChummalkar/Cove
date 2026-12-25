@@ -352,7 +352,9 @@ final class ProviderFallbackService: AIService {
       throw localFailure
     }
 
-    return finalFailureMessage(from: failures)
+    throw AIServiceError.provider(provider: selectedProvider,
+      kind: failures.first?.kind ?? .unavailable,
+      message: finalFailureMessage(from: failures))
   }
 
   private func candidateProviders() -> [AIProvider] {

@@ -272,7 +272,7 @@ final class StructuredLocalActionTests: XCTestCase {
     try? await Task.sleep(nanoseconds: 30_000_000)
 
     XCTAssertEqual(openedTargets, ["Safari"])
-    XCTAssertTrue(states.contains(.success("Safari opened.")))
+    XCTAssertTrue(states.contains(.success("Request accepted; completion not verified.")))
     XCTAssertFalse(conversationWasCalled)
     XCTAssertTrue(actionPresentationStarted)
     withExtendedLifetime(cancellable) {}

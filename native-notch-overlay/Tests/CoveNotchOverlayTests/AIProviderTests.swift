@@ -576,9 +576,10 @@ final class AIProviderTests: XCTestCase {
       isConfigured: { _ in true }
     )
 
-    let output = try await service.request(input: "Hi")
-
-    XCTAssertEqual(output, "Ollama isn't running.")
+    do {
+      _ = try await service.request(input: "Hi")
+      XCTFail("Expected provider failure")
+    } catch { XCTAssertEqual(error.localizedDescription, "Ollama isn't running.") }
     XCTAssertEqual(attempts, [.ollama])
   }
 
@@ -617,9 +618,10 @@ final class AIProviderTests: XCTestCase {
       isConfigured: { $0 == .ollama }
     )
 
-    let output = try await service.request(input: "Hi")
-
-    XCTAssertEqual(output, "No AI provider is configured.")
+    do {
+      _ = try await service.request(input: "Hi")
+      XCTFail("Expected provider failure")
+    } catch { XCTAssertEqual(error.localizedDescription, "No OpenAI API key is configured.") }
   }
 
   func testCoveLocalNeverFallsBackToCloud() async throws {

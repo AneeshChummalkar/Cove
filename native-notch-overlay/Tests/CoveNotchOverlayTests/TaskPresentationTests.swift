@@ -35,7 +35,11 @@ final class TaskPresentationTests: XCTestCase {
     let presentation = TaskPresentationViewModel(
       executor: TaskExecutor(log: { _ in }, openResolver: { .status("\($0) Opened") })
     )
+    // Match the stub executor with a deterministic registry rather than installed apps.
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "chrome", "finder", "terminal"].contains(target.lowercased())
+      },
       conversationViewModel: conversation,
       taskPresentationViewModel: presentation
     )
@@ -98,7 +102,11 @@ final class TaskPresentationTests: XCTestCase {
     presentation.onPresentationFinished = {
       didFinish = true
     }
+    // Match the stub executor with a deterministic registry rather than installed apps.
     let coordinator = PromptSubmissionCoordinator(
+      validateTarget: { target, _ in
+        ["safari", "chrome", "finder", "terminal"].contains(target.lowercased())
+      },
       conversationViewModel: conversation,
       taskPresentationViewModel: presentation
     )
@@ -161,7 +169,8 @@ final class TaskPresentationTests: XCTestCase {
     XCTAssertEqual(presentation.state, .thinking)
 
     try? await Task.sleep(nanoseconds: 15_000_000)
-    XCTAssertEqual(presentation.state, .success("Brightness 60%."))
+    // The injected legacy control resolver supplies acceptance, without readback evidence.
+    XCTAssertEqual(presentation.state, .success("Request accepted; completion not verified."))
 
     try? await Task.sleep(nanoseconds: 70_000_000)
     XCTAssertEqual(presentation.state, .idle)

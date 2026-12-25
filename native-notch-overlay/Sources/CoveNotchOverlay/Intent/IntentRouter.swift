@@ -70,7 +70,7 @@ struct IntentRouter {
 
   /// One fully anchored workflow grammar; does not relax general compound routing.
   func folderWorkflowName(in input: String) -> String? {
-    let pattern = #"^Create a folder named ([A-Za-z0-9][A-Za-z0-9 _-]{0,99}) on my Desktop, then open it\.?$"#
+    let pattern = #"^Create a folder named ([A-Za-z0-9][A-Za-z0-9 _-]{0,99}?)(?: on my Desktop)?, then open it\.?$"#
     guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
           let match = regex.firstMatch(in: input, range: NSRange(input.startIndex..., in: input)),
           let range = Range(match.range(at: 1), in: input) else { return nil }

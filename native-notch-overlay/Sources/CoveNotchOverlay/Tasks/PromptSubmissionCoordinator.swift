@@ -58,6 +58,11 @@ final class PromptSubmissionCoordinator {
     // A fresh submission supersedes undispatched work on either presentation path.
     taskPresentationViewModel.cancelExecution()
     conversationViewModel.clearPresentation()
+    if VerificationFollowUp.matches(input) {
+      submittedRequests[requestID] = .conversation
+      conversationViewModel.presentResponse(VerificationFollowUp.response(to: taskPresentationViewModel.stepOutcomes))
+      return .conversation
+    }
     if let name = intentRouter.folderWorkflowName(in: input) {
       let plan = ActionPlan.createAndOpenFolder(name, id: requestID)
       let intent = CoveIntent.tasks(plan.steps.map(\.task))

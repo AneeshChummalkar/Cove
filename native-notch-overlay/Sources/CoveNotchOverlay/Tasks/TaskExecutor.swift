@@ -6,11 +6,13 @@ import IOKit
 import IOKit.graphics
 
 struct TaskExecutor {
+  private var recordFailure: (ExecutionFailureCategory) -> Void = { _ in }
+  private var recordEvidence: (ActionEvidence) -> Void = { _ in }
   private let log: (String) -> Void
   private let openResolver: (String) -> TaskResult
   private let quitResolver: (String) -> TaskResult
   private let fileOperationExecutor: FileOperationExecutor
-  private let systemControlResolver: (SystemControlCommand) -> TaskResult
+  private let systemControlResolver: ((SystemControlCommand) -> TaskResult)?
   private let coveLifecycleResolver: (CoveLifecycleAction) async -> TaskResult
   private let macLifecycleResolver: (MacLifecycleAction) async -> TaskResult
   private let calculator: DeterministicCalculator
@@ -27,9 +29,7 @@ struct TaskExecutor {
       ApplicationQuitResolver().resolveAndQuit($0)
     },
     fileOperationExecutor: FileOperationExecutor = FileOperationExecutor(),
-    systemControlResolver: @escaping (SystemControlCommand) -> TaskResult = {
-      NativeSystemControlExecutor().execute($0)
-    },
+    systemControlResolver: ((SystemControlCommand) -> TaskResult)? = nil,
     coveLifecycleResolver: @escaping (CoveLifecycleAction) async -> TaskResult = {
       await NativeCoveLifecycleExecutor().execute($0)
     },
@@ -52,6 +52,26 @@ struct TaskExecutor {
     self.liveInformationProvider = liveInformationProvider
     self.safetyPolicy = safetyPolicy
     self.clock = clock
+  }
+
+  func executeReport(_ task: TaskType) async -> ActionExecutionReport {
+    var evidence: ActionEvidence?
+    var failure: ExecutionFailureCategory?
+    var executor = self
+    executor.recordEvidence = { evidence = $0 }
+    executor.recordFailure = { failure = $0 }
+    let result = await executor.execute(task)
+    return .init(result: result, evidence: evidence, failure: failure)
+  }
+
+  func executeReport(_ approved: ApprovedAction) async -> ActionExecutionReport {
+    var evidence: ActionEvidence?
+    var failure: ExecutionFailureCategory?
+    var executor = self
+    executor.recordEvidence = { evidence = $0 }
+    executor.recordFailure = { failure = $0 }
+    let result = await executor.execute(approved)
+    return .init(result: result, evidence: evidence, failure: failure)
   }
 
   func execute(_ task: TaskType) async -> TaskResult {
@@ -94,8 +114,10 @@ struct TaskExecutor {
     case .calculation(let expression):
       switch calculator.calculate(expression) {
       case .success(let result):
+        recordEvidence(.calculation(expression: expression, value: result))
         return .status(result)
       case .failure(let error):
+        recordFailure(.invalidArguments)
         return .error(error.localizedDescription)
       }
     case .openApp(let appName):
@@ -121,16 +143,19 @@ struct TaskExecutor {
     case .clarification(let clarification):
       return .conversation(clarification.question)
     case .fileOperation(let operation):
-      return fileOperationExecutor.execute(operation, confirmed: confirmed)
+      return fileOperationExecutor.execute(operation, confirmed: confirmed, evidence: recordEvidence, failure: recordFailure)
     case .confirmFileOperation:
       return fileOperationExecutor.confirmPendingOperation()
     case .systemControl(let command):
-      return systemControlResolver(command)
+      return systemControlResolver?(command)
+        ?? NativeSystemControlExecutor(recordEvidence: recordEvidence).execute(command)
     case .liveInformation(let request):
       switch await liveInformationProvider.fetch(request) {
       case .success(let result):
+        recordEvidence(.information(request: request, result: result))
         return .status(result.responseText)
       case .failure(let error):
+        recordFailure(.providerFailure)
         return .error(error.userMessage)
       }
     }
@@ -193,6 +218,7 @@ private extension SystemControlCommand {
 }
 
 private struct NativeSystemControlExecutor {
+  var recordEvidence: (ActionEvidence) -> Void = { _ in }
   private static var didRequestAccessibility = false
 
   func execute(_ command: SystemControlCommand) -> TaskResult {
@@ -259,6 +285,9 @@ private struct NativeSystemControlExecutor {
     if let current = try brightnessValueUsingIOKit() {
       let target = targetLevel(for: adjustment, current: current)
       try setBrightnessUsingIOKit(target)
+      if let observed = try brightnessValueUsingIOKit() {
+        recordEvidence(.control(command: .brightness(adjustment), expected: Double(target), observed: Double(observed)))
+      }
       return "Brightness \(percentage(target))%."
     }
     #endif
@@ -367,6 +396,8 @@ private struct NativeSystemControlExecutor {
       value: 0,
       on: device
     )
+    let observed = try audioFloatProperty(kAudioDevicePropertyVolumeScalar, on: device)
+    recordEvidence(.control(command: .volume(adjustment), expected: Double(target), observed: Double(observed)))
     return "Volume \(percentage(target))%."
   }
 
@@ -505,7 +536,9 @@ private struct NativeSystemControlExecutor {
     }
     do {
       try interface.setPower(enabled)
-      guard interface.powerOn() == enabled else {
+      let observed = interface.powerOn()
+      recordEvidence(.control(command: .wifi(enabled), expected: enabled ? 1 : 0, observed: observed ? 1 : 0))
+      guard observed == enabled else {
         throw NativeSystemControlError("Wi-Fi didn’t change state.")
       }
     } catch let error as NativeSystemControlError {
@@ -602,6 +635,10 @@ private struct NativeSystemControlExecutor {
         return abs(value - reportedValue) < 0.03
       }) else {
         throw NativeSystemControlError("The system control didn’t change state.")
+      }
+      if let observed = updatedSliders.first.flatMap({ floatValue(of: $0) }) {
+        let command: SystemControlCommand = identifier == "controlcenter-volume-slider" ? .volume(adjustment) : .brightness(adjustment)
+        recordEvidence(.control(command: command, expected: Double(reportedValue), observed: Double(observed)))
       }
       return reportedValue
     }

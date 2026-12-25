@@ -214,6 +214,14 @@ final class ConversationViewModel: ObservableObject {
   func presentResponse(_ text: String) {
     clearPresentation()
     state = .response(text)
+    let duration = responseDisplayDuration(text)
+    presentationTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: duration)
+      guard let self, !Task.isCancelled else { return }
+      state = .idle
+      presentationTask = nil
+      onPresentationFinished?()
+    }
   }
 
   func beginThinking() {

@@ -19,6 +19,8 @@ final class TaskPresentationViewModel: ObservableObject {
   private let planExecution: PlanExecutionCoordinator
   private var currentStep: ActionStep?
 
+  var executionOutcomes: [ExecutionOutcome] { planExecution.executionOutcomes }
+  var outcomeSummary: PlanOutcomeSummary { planExecution.summary }
   var stepOutcomes: [ActionStepOutcome] { planExecution.outcomes }
 
   init(
@@ -116,6 +118,16 @@ final class TaskPresentationViewModel: ObservableObject {
 
   private func presentNextTask() {
     guard let step = planExecution.nextStep() else {
+      if let skipped = planExecution.outcomes.last, case .skipped = skipped.verification {
+        state = OutcomePresentation.state(for: skipped, summary: planExecution.summary)
+        let duration = resultDisplayDurationNanoseconds
+        presentationTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(nanoseconds: duration)
+          guard let self, !Task.isCancelled else { return }
+          finishPresentation()
+        }
+        return
+      }
       finishPresentation()
       return
     }
@@ -154,7 +166,7 @@ final class TaskPresentationViewModel: ObservableObject {
 
   private func execute(_ task: TaskType) async {
     await executeTask(task) {
-      await self.executor.execute(task)
+      await self.executor.executeReport(task)
     }
   }
 
@@ -164,14 +176,14 @@ final class TaskPresentationViewModel: ObservableObject {
     presentationTask = Task { @MainActor [weak self] in
       guard let self else { return }
       await executeTask(task) {
-        await self.executor.execute(approvedAction)
+        await self.executor.executeReport(approvedAction)
       }
     }
   }
 
   private func executeTask(
     _ task: TaskType,
-    operation: () async -> TaskResult
+    operation: () async -> ActionExecutionReport
   ) async {
     state = .executing(Self.executingMessage(for: task))
     await Task.yield()
@@ -179,7 +191,7 @@ final class TaskPresentationViewModel: ObservableObject {
 
     let executionStartedAt = DispatchTime.now().uptimeNanoseconds
     guard let step = currentStep,
-          let result = await planExecution.execute(step, operation: operation) else { return }
+          let _ = await planExecution.executeReport(step, operation: operation) else { return }
     let executionElapsed = DispatchTime.now().uptimeNanoseconds - executionStartedAt
     if executionElapsed < minimumExecutionDurationNanoseconds {
       try? await Task.sleep(
@@ -188,7 +200,8 @@ final class TaskPresentationViewModel: ObservableObject {
     }
     guard !Task.isCancelled else { return }
 
-    let resultState = Self.presentationState(for: result, task: task)
+    let resultState = planExecution.outcomes.last.map { OutcomePresentation.state(for: $0, summary: planExecution.summary) }
+      ?? .failure("Cove could not establish the execution outcome.")
     state = resultState
 
     let resultDuration = task.isInformational
@@ -257,24 +270,7 @@ final class TaskPresentationViewModel: ObservableObject {
     }
   }
 
-  private static func presentationState(
-    for result: TaskResult,
-    task: TaskType
-  ) -> TaskPresentationState {
-    switch result {
-    case .status(let message):
-      if case .openApp(let appName) = task, message == "Opened \(appName)" {
-        return .success("\(appName) Opened")
-      }
-      return .success(message)
-    case .conversation(let message):
-      return .success(message)
-    case .error(let message):
-      return .failure(message)
-    case .nativeCard:
-      return .success("Task completed")
-    }
-  }
+
 }
 
 private extension TaskType {

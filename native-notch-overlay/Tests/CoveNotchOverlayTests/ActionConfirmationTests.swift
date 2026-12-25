@@ -61,7 +61,7 @@ final class ActionConfirmationTests: XCTestCase {
     XCTAssertEqual(actions, [.restart])
     XCTAssertEqual(
       presentation.state,
-      .success("Restart request accepted by macOS.")
+      .success("Request accepted; completion not verified.")
     )
   }
 
@@ -192,7 +192,7 @@ final class ActionConfirmationTests: XCTestCase {
     try? await Task.sleep(nanoseconds: 15_000_000)
 
     XCTAssertEqual(actions, [.restart])
-    XCTAssertEqual(presentation.state, .success("Cove restarted."))
+    XCTAssertEqual(presentation.state, .success("Request accepted; completion not verified."))
   }
 
   func testCoveRelaunchTargetSelectsContainingApplicationBundle() {

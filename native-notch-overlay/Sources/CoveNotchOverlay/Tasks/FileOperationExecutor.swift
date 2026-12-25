@@ -5,6 +5,8 @@ final class FileOperationExecutor {
   private let fileManager: FileManager
   private let compress: (URL, URL) throws -> Void
   private let trash: (URL) throws -> Void
+  private var recordFailure: (ExecutionFailureCategory) -> Void = { _ in }
+  private var recordEvidence: (ActionEvidence) -> Void = { _ in }
   private var pendingOperation: FileOperation?
 
   init(
@@ -19,11 +21,17 @@ final class FileOperationExecutor {
     self.trash = trash
   }
 
-  func execute(_ operation: FileOperation, confirmed: Bool = false) -> TaskResult {
+  func execute(_ operation: FileOperation, confirmed: Bool = false,
+               evidence: @escaping (ActionEvidence) -> Void = { _ in },
+               failure: @escaping (ExecutionFailureCategory) -> Void = { _ in }) -> TaskResult {
+    recordFailure = failure
+    recordEvidence = evidence
+    defer { recordEvidence = { _ in }; recordFailure = { _ in } }
     switch operation {
     case .delete(let name, _) where !confirmed:
       guard resolver.resolveLocalItem(named: name) != nil else {
-        return .error("File or folder not found.")
+        recordFailure(.missingTarget)
+          return .error("File or folder not found.")
       }
       pendingOperation = operation
       return .conversation("Delete \(name)? Reply yes to confirm.")
@@ -53,6 +61,11 @@ final class FileOperationExecutor {
           return .error("Destination already exists.")
         }
         try fileManager.createDirectory(at: url, withIntermediateDirectories: false)
+        guard fileManager.fileExists(atPath: url.path) else {
+          recordFailure(.verificationFailure)
+          return .error("Verification failed: created item is missing.")
+        }
+        recordEvidence(.filesystem(destination: url, source: nil, sourceMustBeAbsent: false, directory: ActionResultVerifier.isFolder(url)))
         return .status("\(name) Created")
 
       case .createFile(let name):
@@ -63,10 +76,16 @@ final class FileOperationExecutor {
         guard fileManager.createFile(atPath: url.path, contents: Data()) else {
           return .error("Unable to create file.")
         }
+        guard fileManager.fileExists(atPath: url.path) else {
+          recordFailure(.verificationFailure)
+          return .error("Verification failed: created item is missing.")
+        }
+        recordEvidence(.filesystem(destination: url, source: nil, sourceMustBeAbsent: false, directory: ActionResultVerifier.isFolder(url)))
         return .status("\(name) Created")
 
       case .rename(let source, let destination):
         guard let sourceURL = resolver.resolveLocalItem(named: source) else {
+          recordFailure(.missingTarget)
           return .error("File or folder not found.")
         }
         let destinationURL = sourceURL.deletingLastPathComponent()
@@ -81,12 +100,14 @@ final class FileOperationExecutor {
 
       case .move(let source, let destination):
         guard let sourceURL = resolver.resolveLocalItem(named: source) else {
+          recordFailure(.missingTarget)
           return .error("File or folder not found.")
         }
         guard let folderURL = resolver.resolveLocalItem(
           named: destination,
           directory: true
         ) else {
+          recordFailure(.missingTarget)
           return .error("Folder not found.")
         }
         return try transfer(
@@ -99,12 +120,14 @@ final class FileOperationExecutor {
 
       case .copy(let source, let destination):
         guard let sourceURL = resolver.resolveLocalItem(named: source) else {
+          recordFailure(.missingTarget)
           return .error("File or folder not found.")
         }
         guard let folderURL = resolver.resolveLocalItem(
           named: destination,
           directory: true
         ) else {
+          recordFailure(.missingTarget)
           return .error("Folder not found.")
         }
         return try transfer(
@@ -117,6 +140,7 @@ final class FileOperationExecutor {
 
       case .duplicate(let name):
         guard let sourceURL = resolver.resolveLocalItem(named: name) else {
+          recordFailure(.missingTarget)
           return .error("File or folder not found.")
         }
         let destinationURL = uniqueDuplicateURL(for: sourceURL)
@@ -135,6 +159,7 @@ final class FileOperationExecutor {
 
       case .compress(let name):
         guard let sourceURL = resolver.resolveLocalItem(named: name) else {
+          recordFailure(.missingTarget)
           return .error("File or folder not found.")
         }
         let destinationURL = sourceURL.deletingPathExtension()
@@ -155,8 +180,10 @@ final class FileOperationExecutor {
       CocoaError.fileReadNoPermission,
       CocoaError.fileWriteNoPermission
     ].contains(error.code) {
+      recordFailure(.permissionDenied)
       return .error("Permission denied.")
     } catch {
+      recordFailure(.executionFailure)
       return .error("File operation failed: \(error.localizedDescription)")
     }
   }
@@ -178,6 +205,17 @@ final class FileOperationExecutor {
       try fileManager.removeItem(at: destination)
     }
     try action(source, destination)
+    guard fileManager.fileExists(atPath: destination.path) else {
+      recordFailure(.verificationFailure)
+          return .error("Verification failed: destination is missing.")
+    }
+    if case .copy = operation {} else if fileManager.fileExists(atPath: source.path) {
+      recordFailure(.verificationFailure)
+          return .error("Verification failed: source still exists.")
+    }
+    let removesSource: Bool
+    if case .copy = operation { removesSource = false } else { removesSource = true }
+    recordEvidence(.filesystem(destination: destination, source: source, sourceMustBeAbsent: removesSource, directory: ActionResultVerifier.isFolder(destination)))
     return .status("\(destination.lastPathComponent) Completed")
   }
 
