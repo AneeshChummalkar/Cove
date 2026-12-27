@@ -1,5 +1,7 @@
 # Cove post-freeze roadmap
 
+> **Historical proposal — superseded 27 December 2026.** This document is retained as historical R0–R7 research/planning context. Its May 2027 freeze, legacy appearance lock and tentative schedule are not active instructions. The sourced COVE 1.0 Task 02 plan, January 24, 2027 target and current decisions are in ../DECISIONS.md; ../ROADMAP.md is the single active roadmap, and ../TASK_QUEUE.md controls task approval. No work is authorized by this archived proposal.
+
 Recorded 7 September 2026. Planning only; implementation has not begun under this roadmap. Expansion remains frozen until May 2027. This roadmap uses new R0–R7 labels to avoid confusing older phase numbers with completed work.
 
 ## Founder direction and feasibility

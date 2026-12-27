@@ -1,107 +1,21 @@
-# Cove Vision
+# Cove vision
 
-Cove is a personal AI runtime that lives on a user's computer.
+COVE aims to be an independently engineered desktop intelligence runtime that helps with everyday work while preserving human control, privacy and truthful execution evidence. This is product direction, not a list of completed capabilities.
 
-It should feel less like visiting a web app and more like having a trusted local operating layer: voice-first, permission-aware, memory-capable, and deeply integrated with the desktop.
+The current approved COVE 1.0 contract is [DECISIONS.md](DECISIONS.md), sequenced in [ROADMAP.md](ROADMAP.md), with a January 24, 2027 target rather than a guaranteed date. Native macOS is the current priority; Windows remains future work.
 
-## What Cove Is
+## Observable experience
 
-Cove is:
+Pursue dynamic notch interaction, a translucent floating prompt and scrollable contextual response surfaces over the desktop. Replace the obsolete prompt logo/four-colour orbit with the approved microphone, placeholder, menu-bar management/monitoring and separate native Settings direction. Do not create a separate suspended Chat panel. Exact reference dimensions, internals and comparative performance have not been measured or inferred.
 
-- A desktop runtime for personal AI execution
-- A voice-first assistant for everyday computer tasks
-- A permission-first automation layer
-- A persistent memory system controlled by the user
-- A host for short-lived task execution and long-running agents
-- A secure bridge between local context and optional cloud sync
+## Intelligence and authority
 
-## What Cove Is Not
+Advanced contextual reasoning, real-time voice, permission-controlled monitoring, computer control, verified installation/execution, autonomous task orchestration and Codex delegation are approved product requirements. They need separately scoped implementation, privacy/security controls, representative evaluations, interruption and verified outcomes. Durable user-controlled memory and background assistance must be inspectable and bounded; they are not established merely by repository instructions or prototype folders.
 
-Cove is not:
+Keep model choice separate from tool authority. Local-only context cannot silently go to cloud; cloud needs explicit provider-specific consent. Do not treat an accepted request, generated answer or mocked result as completed desktop work. Record uncertainty, failures and permission limitations honestly.
 
-- An AI SaaS dashboard
-- A chatbot website
-- A renamed clone of Clicky or any other product
-- A web-first agent console
-- A productivity app that treats the desktop as an afterthought
+## Human-centered development
 
-## Product Thesis
+The founder reports current capsule/file failures and unsatisfactory intelligence. Preserve the development baseline without pretending those are resolved. Source review, automated tests, hardware tests, actual GUI observations and founder reports are different evidence. Target pressure must not produce fabricated quality, safety, business or parity claims.
 
-The most useful personal AI runtime should live where the work happens: on the user's computer.
-
-The desktop already contains the user's applications, files, notifications, context, calendars, messages, browser sessions, and active intent. Cove should use that environment carefully, transparently, and only with permission.
-
-## Design Principles
-
-### Voice-First
-
-Voice is the primary interaction model. Cove should understand short commands, natural corrections, pauses, and follow-up context.
-
-### Desktop-First
-
-The runtime runs locally on Windows and macOS. It should integrate with OS-level capabilities, foreground applications, notifications, overlays, accessibility APIs, and secure local storage.
-
-### Privacy-First
-
-Local processing is preferred wherever practical. Sensitive context should stay on device unless the user explicitly enables sync or cloud reasoning.
-
-### Permission-First
-
-Cove should never hide meaningful actions. Users choose whether Cove asks for every action, only important actions, or operates fully autonomously for trusted scopes.
-
-### Human-Centered
-
-Cove should reduce cognitive load without removing the user from control. It should ask clear questions, explain uncertainty, and preserve user agency.
-
-### Persistent Memory
-
-Cove should remember stable user preferences, recurring workflows, trusted apps, identities, and long-running goals. Memory must be inspectable, editable, exportable, and deletable.
-
-### Background Execution
-
-Cove should support agents that continue operating in the background with visible status, audit trails, and interruption controls.
-
-### Security-First
-
-Security is a core product primitive. Future support includes voice identification, face identification, device verification, audit logs, and a kill switch.
-
-## Modes
-
-### Task Mode
-
-Task mode is immediate and bounded. A task starts, performs a small action, and ends.
-
-Examples:
-
-- Open YouTube
-- Text Rahul
-- Reply to email
-- Save this PDF to my tax folder
-- Add this meeting to my calendar
-
-### Agent Mode
-
-Agent mode is persistent. An agent has a goal, schedule or trigger, permission scope, memory, status, and audit log.
-
-Examples:
-
-- Track AI news
-- Manage Gmail
-- Review resumes
-- Plan trip
-- Watch for invoices
-- Organize downloads
-
-## Website Role
-
-The website exists only for:
-
-- Downloading Cove
-- Account management
-- Device management
-- Cloud sync
-- Security settings
-- Documentation
-
-The website must not become the primary product surface. It should feel restrained, trustworthy, polished, and utility-focused.
-
+The desktop runtime is the primary product. Website/commercial/onboarding systems and other platform surfaces remain independently scoped and validated. Only approved tasks may execute; no uncontrolled background agent, model installation, paid service, training or destructive Git action is implied by this vision.

@@ -1,5 +1,28 @@
 # Cove project context
 
+Context updated 27 December 2026 from the supplied COVE 1.0 Task 02 plan; original authorship has not been independently established. Read AGENTS.md, PROJECT_STATE.md, TASK_QUEUE.md and DECISIONS.md before work. ROADMAP.md is the single active roadmap. Documentation is project continuity, not persistent memory or a running agent inside Cove.
+
+## Current decisions
+
+COVE is a desktop intelligence runtime; native macOS is the current priority. The founder approves independently engineered observable Skydive parity requirements, with a January 24, 2027 release target, not guaranteed delivery or measured parity. The old May 2027 expansion freeze and legacy capsule/orbital-lighting lock are superseded. DECISIONS.md records the complete approved contract and what remains unmeasured.
+
+Local-first privacy, provider-specific explicit cloud authorization, no silent cloud fallback and evidence-based action reporting remain mandatory. Preserve the existing provider/permission/execution architecture. Keep development AI, shipped inference models and Cove's own tools/authority distinct. No proprietary internals/weights, safety, quality or benchmark claims arise from source presence.
+
+The current implementation is a development baseline, not release acceptance. Founder Task 01 A capsule FAIL and F file execution FAIL remain open; default intelligence/request processing is unsatisfactory; independent execution coverage is incomplete. H privacy PASS was observational only. Other reported passes, including K multiline composer, do not erase those failures or establish complete product parity.
+
+Run-specific review boundaries are recorded in PROJECT_STATE.md. They are temporary run-specific execution limits, not changes to the product contract or permanent product decisions. The original Task 02 plan remains historical context; it does not establish approval to push in this review pass. The original Task 02 plan described three reviewed development commits and a conditional branch push, with the development-only A/F exception. Do not repair/redesign the old capsule or implement voice, monitoring or intelligence expansion now. After Task 02 delivery, stop for the next separately approved task. No standing future commit/push or continuous autonomous execution is granted.
+
+Preserve ambition without promising revenue, wealth, funding or dates. Provisional Free/Pro/Premium pricing and commercial website ambitions remain planning context, not production billing or entitlement evidence. The native runtime remains the primary product; website, Windows and other surfaces have their own implementation/validation boundaries. Cove and BD-X remain separate projects. Source, automated, hardware, GUI, founder-reported and proposed evidence must remain distinct.
+
+## Historical context — not active instructions
+
+The following September 2026 record is retained for provenance. Its freeze, fixed legacy appearance and dated roadmap estimates are superseded by the current decisions above. Older verification counts apply only to the stated trees/dates; PROJECT_STATE.md provides the current checkpoint.
+
+<details>
+<summary>Archived September 2026 context</summary>
+
+# Cove project context
+
 Updated: 7 September 2026. Durable project memory requested by Aneesh. This is a project reference, not an implemented memory system inside Cove.
 
 ## Founder and purpose
@@ -9,8 +32,8 @@ Aneesh is building Cove into a serious desktop AI business. His motivation is fi
 ## Current decisions
 
 - Cove remains local-first, with local personal context and an explicitly selectable cloud option per Aneesh's latest direction. Local-only mode must not silently use cloud inference. The current repository contains selectable cloud providers; that source presence does not prove a complete, tested hybrid product.
-- Preserve the existing native macOS notch design. Windows is a future target; exact Windows presence design remains to be decided. An earlier assistant suggestion of an edge surface was not a founder-approved replacement for the notch.
-- Freeze product expansion until May 2027, then reassess models, hardware, licensing, and capability. The current request authorizes research and project-memory updates; it does not establish that every advanced feature should be implemented now.
+- [SUPERSEDED 27 December 2026: legacy capsule lock] The earlier decision had locked the existing native macOS notch design. Windows is a future target; exact Windows presence design remains to be decided. An earlier assistant suggestion of an edge surface was not a founder-approved replacement for the notch.
+- [SUPERSEDED 27 December 2026: expansion freeze] The September 2026 decision had frozen expansion until May 2027 for a later model/hardware/licensing review. That historical request authorized research and project-memory updates rather than implementation of every advanced feature.
 - Complete the reliable integrated foundation (the founder's Phase 5 milestone), then expand capabilities. Older repository documents use different phase numbering and must not be treated as a single consistent completion ledger.
 - Planned tiers: Free $0, Pro $15/month, Premium $25/month. Feature allocations and usage limits remain provisional. Local inference reduces vendor token expenses but still consumes customer hardware, memory, energy, and engineering/support effort.
 - September 2026 release direction: cover the agreed current public Astra capability families before the full public launch, using independent implementations and licensed models. Preserve a finite baseline; private testing may happen earlier. Universal model superiority and a two-year completion date are not established. See the [post-freeze roadmap](docs/post-freeze-roadmap.md) for proposed phases, model adaptation, tier allocations and release gates; tentative dates and allocations are not approved commitments.
@@ -44,3 +67,5 @@ Read-only source review at commit `015b254` (Freeze Cove Local intelligence and 
 Inspect code before claiming completion. Preserve existing work. Build small end-to-end workflows and verify real outcomes. Keep model decisions separate from permission checks and execution. Record changing decisions with date and evidence. Compare Cove and competitors on measured tasks, privacy behavior, latency, reliability, and user value; avoid invented benchmark charts.
 
 The first post-freeze implementation candidate is a scoped local workflow with explicit input, typed tool actions, visible progress, interruption, and verified saved output. Advance toward broader desktop use only after that path is dependable.
+
+</details>

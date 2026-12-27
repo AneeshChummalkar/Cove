@@ -1,102 +1,27 @@
 # Cove
 
-Cove is a desktop-first personal AI runtime that lives on a user's computer.
+COVE is a desktop intelligence runtime. Native macOS is the current implementation priority. This repository preserves a **development baseline, not a release-ready or full-parity product**: the founder reports capsule interface and file-execution failures, unsatisfactory default intelligence and incomplete independent verification coverage.
 
-The desktop runtime is the product. The website exists only to help users download Cove, manage their account, manage devices, configure cloud sync, review security settings, and read documentation.
+The approved COVE 1.0 direction and January 24, 2027 target are recorded in [DECISIONS.md](DECISIONS.md) and the single active [ROADMAP.md](ROADMAP.md). Voice, continuous monitoring, advanced control/installation, orchestration, durable memory and Windows are requirements/future work, not capabilities inferred from prototypes. There is no separate suspended Chat-panel requirement. The legacy capsule/orbit is preserved for checkpointing, not approved as the final appearance.
 
-Cove is not an AI SaaS dashboard, an agent dashboard, or a chatbot website.
+## Native development
 
-## Core Principles
+On macOS with Xcode/Swift/AppKit, from the repository root:
 
-- Voice-first
-- Desktop-first
-- Privacy-first
-- Permission-first
-- Human-centered
-- Persistent memory
-- Background execution
-- Agent mode
-- Task mode
-- Windows support
-- macOS support
-- Security-first
-
-## Repository Structure
-
-```text
-cove/
-  README.md
-  VISION.md
-  website/
-  desktop/
-  backend/
-  docs/
-  research/
+```sh
+swift test --package-path native-notch-overlay --disable-automatic-resolution
+swift build --package-path native-notch-overlay --disable-automatic-resolution
+swift run --package-path native-notch-overlay
 ```
 
-## Product Surfaces
+The last command launches Cove; compilation/process existence is not GUI validation. The Swift package currently has no external dependencies. Do not install website dependencies for a native-only task. See [REGRESSION_PROTOCOL.md](docs/engineering/REGRESSION_PROTOCOL.md) for opt-in tests, parser checks and runtime acceptance.
 
-### Desktop Runtime
+## Repository and continuity
 
-The Cove desktop app runs locally on Windows and macOS. It listens for user intent, understands the active desktop context with permission, executes short tasks, and hosts persistent agents.
+- native-notch-overlay/: current AppKit/SwiftUI/native-text editor runtime and tests.
+- desktop/, website/, backend/: additional surfaces/prototypes; not proof of shipping agents, Windows, accounts or billing.
+- docs/: engineering evidence and historical specifications; research/: reference material.
+- [AGENTS.md](AGENTS.md), [PROJECT_STATE.md](PROJECT_STATE.md), [TASK_QUEUE.md](TASK_QUEUE.md) and [HANDOFF.md](docs/engineering/HANDOFF.md): shared Codex–Copilot workflow and explicit task/Git boundaries.
+- [TASK_01_RECOVERY.md](docs/engineering/TASK_01_RECOVERY.md) and [KNOWN_ISSUES.md](docs/engineering/KNOWN_ISSUES.md): sanitized founder evidence and unresolved defects.
 
-### Website
-
-The Cove website supports the runtime. It provides downloads, account management, device management, cloud sync, security settings, and documentation.
-
-## Modes
-
-### Task Mode
-
-Task mode handles immediate, bounded commands.
-
-Examples:
-
-- "Open YouTube"
-- "Text Sam"
-- "Reply to email"
-
-### Agent Mode
-
-Agent mode creates persistent agents that can monitor, plan, and execute over time within the user's permission settings.
-
-Examples:
-
-- "Track AI news"
-- "Manage Gmail"
-- "Review resumes"
-- "Plan trip"
-
-## Permission Levels
-
-Cove supports three operating levels:
-
-- Ask every action
-- Ask important actions only
-- Fully autonomous
-
-## Security Roadmap
-
-Cove is designed to support:
-
-- Voice identification
-- Face identification
-- Device verification
-- Audit logs
-- Kill switch
-
-## Getting Started
-
-Install website dependencies:
-
-```bash
-cd website
-npm install
-```
-
-Run the website:
-
-```bash
-npm run dev
-```
-
+Only approved task scopes may be implemented. The development checkpoint exception does not waive release gates or authorize future commits/pushes. Documentation does not create a continuously running autonomous agent. The website remains a commercial/onboarding/support surface around the desktop runtime, with production status separately verified.
