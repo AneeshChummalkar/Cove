@@ -179,7 +179,7 @@ final class AIProviderTests: XCTestCase {
         json: """
           data: {"candidates":[{"content":{"parts":[{"text":"Fast"}]}}]}
 
-          data: {"candidates":[{"content":{"parts":[{"text":" response."}]}}]}
+          data: {"candidates":[{"content":{"parts":[{"text":" response."}]},"finishReason":"STOP"}]}
 
           """
       )
@@ -192,6 +192,27 @@ final class AIProviderTests: XCTestCase {
 
     XCTAssertEqual(updates, ["Fast", "Fast response."])
     XCTAssertEqual(output, "Fast response.")
+  }
+
+  func testGeminiFailureDoesNotExposeProviderEchoOrTransportDetails() async throws {
+    let secret = "PRIVATE-PROMPT-AND-KEY"
+    let settings = MockProviderSettings()
+    settings.geminiAPIKey = "fixture"
+    for transport in [false, true] {
+      var logs: [String] = []
+      let session = stubSession { request in
+        if transport { throw NSError(domain: "fixture", code: 3, userInfo: [NSLocalizedDescriptionKey: secret]) }
+        return Self.response(for: request, statusCode: 400,
+          json: "{\"error\":{\"code\":400,\"message\":\"\(secret)\",\"status\":\"\(secret)\"}}")
+      }
+      do {
+        _ = try await GeminiClient(session: session, settingsStore: settings, log: { logs.append($0) }).request(input: secret)
+        XCTFail("Expected failure")
+      } catch let error as AIServiceError {
+        XCTAssertFalse(error.connectionDescription.contains(secret))
+        XCTAssertFalse(logs.joined().contains(secret))
+      }
+    }
   }
 
   func testGeminiUnavailableModelSurfacesAPIErrorCleanly() async throws {
@@ -216,7 +237,8 @@ final class AIProviderTests: XCTestCase {
     } catch let error as AIServiceError {
       XCTAssertEqual(error.provider, .gemini)
       XCTAssertEqual(error.kind, .requestFailed)
-      XCTAssertTrue(error.connectionDescription.contains("The requested model is unavailable."))
+      XCTAssertTrue(error.connectionDescription.contains("Model not found."))
+      XCTAssertFalse(error.connectionDescription.contains("The requested model is unavailable."))
     }
   }
 
@@ -334,8 +356,8 @@ final class AIProviderTests: XCTestCase {
   func testGeminiHTTPFailuresPresentConciseCategoryBeforeDetails() async throws {
     let cases: [(Int, String, String, AIProviderFailureKind)] = [
       (401, "UNAUTHENTICATED", "Invalid API key.", .authentication),
-      (408, "DEADLINE_EXCEEDED", "Request timed out.", .unavailable),
-      (429, "RESOURCE_EXHAUSTED", "Quota exceeded. Please retry later.", .unavailable),
+      (408, "DEADLINE_EXCEEDED", "Request timed out.", .timeout),
+      (429, "RESOURCE_EXHAUSTED", "Request limited. Please retry later.", .rateLimited),
       (500, "INTERNAL", "Gemini service unavailable.", .unavailable)
     ]
 
@@ -411,7 +433,7 @@ final class AIProviderTests: XCTestCase {
         ).request(input: "Hi")
         XCTFail("Expected Gemini transport to fail")
       } catch let error as AIServiceError {
-        XCTAssertEqual(error.kind, .unavailable)
+        XCTAssertEqual(error.kind, urlError.code == .timedOut ? .timeout : .transport)
         XCTAssertTrue(error.connectionDescription.contains(expectedReason))
       }
     }
@@ -534,32 +556,33 @@ final class AIProviderTests: XCTestCase {
       XCTFail("Expected Ollama to be unavailable")
     } catch let error as AIServiceError {
       XCTAssertEqual(error.provider, .ollama)
-      XCTAssertEqual(error.kind, .unavailable)
-      XCTAssertEqual(error.localizedDescription, "Ollama isn't running.")
+      XCTAssertEqual(error.kind, .transport)
+      XCTAssertEqual(error.localizedDescription, "Cove couldn't reach Ollama. Check the connection and try again.")
     }
   }
 
   func testUnavailableSelectedProviderFallsBackToConfiguredProvider() async throws {
     var attempts: [AIProvider] = []
     let service = ProviderFallbackService(
-      selectedProvider: .ollama,
+      selectedProvider: .gemini,
+      authorizedCloudProviders: [.gemini, .openAI],
       fallbackEnabled: true,
       serviceBuilder: { provider in
         StubAIService {
           attempts.append(provider)
-          if provider == .ollama {
-            throw AIServiceError.provider(provider: .ollama, kind: .unavailable)
+          if provider == .gemini {
+            throw AIServiceError.provider(provider: .gemini, kind: .unavailable)
           }
           return "Fallback response"
         }
       },
-      isConfigured: { $0 == .openAI }
+      isConfigured: { [.gemini, .openAI].contains($0) }
     )
 
     let output = try await service.request(input: "Hi")
 
     XCTAssertEqual(output, "Fallback response")
-    XCTAssertEqual(attempts, [.ollama, .openAI])
+    XCTAssertEqual(attempts, [.gemini, .openAI])
   }
 
   func testFallbackDisabledReturnsSelectedProviderFailure() async throws {
@@ -579,7 +602,7 @@ final class AIProviderTests: XCTestCase {
     do {
       _ = try await service.request(input: "Hi")
       XCTFail("Expected provider failure")
-    } catch { XCTAssertEqual(error.localizedDescription, "Ollama isn't running.") }
+    } catch { XCTAssertEqual(error.localizedDescription, "Ollama is unavailable. Check that it is running and try again.") }
     XCTAssertEqual(attempts, [.ollama])
   }
 
@@ -587,6 +610,7 @@ final class AIProviderTests: XCTestCase {
     var attempts: [AIProvider] = []
     let service = ProviderFallbackService(
       selectedProvider: .gemini,
+      authorizedCloudProviders: [.gemini, .claude],
       fallbackEnabled: true,
       serviceBuilder: { provider in
         StubAIService {
@@ -594,7 +618,7 @@ final class AIProviderTests: XCTestCase {
           return provider == .gemini ? "   " : "Claude response"
         }
       },
-      isConfigured: { $0 == .claude }
+      isConfigured: { [.gemini, .claude].contains($0) }
     )
 
     let output = try await service.request(input: "Hi")
@@ -606,6 +630,7 @@ final class AIProviderTests: XCTestCase {
   func testNoConfiguredProviderReturnsFriendlyMessage() async throws {
     let service = ProviderFallbackService(
       selectedProvider: .openAI,
+      authorizedCloudProviders: [.openAI],
       fallbackEnabled: true,
       serviceBuilder: { provider in
         StubAIService {
@@ -615,13 +640,16 @@ final class AIProviderTests: XCTestCase {
           throw AIServiceError.provider(provider: provider, kind: .unavailable)
         }
       },
-      isConfigured: { $0 == .ollama }
+      isConfigured: { _ in false }
     )
 
     do {
       _ = try await service.request(input: "Hi")
       XCTFail("Expected provider failure")
-    } catch { XCTAssertEqual(error.localizedDescription, "No OpenAI API key is configured.") }
+    } catch {
+      XCTAssertEqual((error as? AIServiceError)?.kind, .notConfigured)
+      XCTAssertEqual(error.localizedDescription, "Configure OpenAI in AI Settings, then try again.")
+    }
   }
 
   func testCoveLocalNeverFallsBackToCloud() async throws {
@@ -664,6 +692,7 @@ final class AIProviderTests: XCTestCase {
 
   func testFactoryReadsProviderSelectionForEachNewRequest() async throws {
     let settings = MockProviderSettings()
+    settings.authorizedCloudProviders = [.gemini, .claude]
     settings.geminiAPIKey = "gemini-key"
     settings.claudeAPIKey = "claude-key"
     var requestedHosts: [String] = []
@@ -699,6 +728,113 @@ final class AIProviderTests: XCTestCase {
       requestedHosts,
       ["generativelanguage.googleapis.com", "api.anthropic.com"]
     )
+  }
+
+  private func providerFixture(provider: AIProvider, payload: String) -> any AIService {
+    let settings = MockProviderSettings()
+    settings.openAIAPIKey = "fixture"; settings.claudeAPIKey = "fixture"; settings.geminiAPIKey = "fixture"
+    let session = stubSession { request in
+      Self.response(for: request, contentType: provider == .ollama ? "application/x-ndjson" : "text/event-stream", json: payload)
+    }
+    switch provider {
+    case .openAI: return OpenAIService(client: OpenAIClient(session: session, settingsStore: settings))
+    case .claude: return ClaudeService(client: ClaudeClient(session: session, settingsStore: settings))
+    case .gemini: return GeminiService(client: GeminiClient(session: session, settingsStore: settings, log: { _ in }))
+    case .ollama: return OllamaService(client: OllamaClient(session: session, settingsStore: settings))
+    case .coveLocal: fatalError("Remote stream fixture only")
+    }
+  }
+
+  @MainActor
+  func testRemoteStreamsRequireTerminalEvidenceBeforeOrAfterPartial() async {
+    let partials: [(AIProvider, String)] = [
+      (.openAI, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Partial\"}\n\n"),
+      (.claude, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Partial\"}}\n\n"),
+      (.gemini, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Partial\"}]}}]}\n\n"),
+      (.ollama, "{\"message\":{\"role\":\"assistant\",\"content\":\"Partial\"},\"done\":false}\n")
+    ]
+    for (provider, partial) in partials {
+      for payload in ["", partial] {
+        var updates: [String] = []
+        do { _ = try await providerFixture(provider: provider, payload: payload).request(input: "Fixture", onPartialResponse: { updates.append($0) }); XCTFail("EOF must not imply success") }
+        catch { XCTAssertEqual((error as? AIServiceError)?.kind, .incompleteResponse, "Provider: \(provider)") }
+        XCTAssertEqual(updates, payload.isEmpty ? [] : ["Partial"])
+      }
+    }
+  }
+
+  @MainActor
+  func testRemoteStreamsEmptyTerminalIsEmptyResponse() async {
+    let terminals: [(AIProvider, String)] = [
+      (.openAI, "data: {\"type\":\"response.completed\"}\n\n"),
+      (.claude, "data: {\"type\":\"message_stop\"}\n\n"),
+      (.gemini, "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n"),
+      (.ollama, "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n")
+    ]
+    for (provider, payload) in terminals {
+      do { _ = try await providerFixture(provider: provider, payload: payload).request(input: "Fixture", onPartialResponse: { _ in }); XCTFail("Expected empty response") }
+      catch { XCTAssertEqual((error as? AIServiceError)?.kind, .emptyResponse, "Provider: \(provider)") }
+    }
+  }
+
+  @MainActor
+  func testExplicitStreamFailureRefusalAndTruncationAreNotSuccess() async {
+    let failures: [(AIProvider, String, AIProviderFailureKind)] = [
+      (.openAI, "data: {\"type\":\"response.failed\"}\n\n", .requestFailed),
+      (.openAI, "data: {\"type\":\"response.incomplete\"}\n\n", .incompleteResponse),
+      (.claude, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n", .refusal),
+      (.claude, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n", .incompleteResponse),
+      (.gemini, "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n", .guardrail),
+      (.gemini, "data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n", .incompleteResponse),
+      (.ollama, "{\"message\":{\"role\":\"assistant\",\"content\":\"Partial\"},\"done\":true,\"done_reason\":\"length\"}\n", .incompleteResponse)
+    ]
+    for (provider, payload, kind) in failures {
+      do { _ = try await providerFixture(provider: provider, payload: payload).request(input: "Fixture", onPartialResponse: { _ in }); XCTFail("Expected typed failure") }
+      catch { XCTAssertEqual((error as? AIServiceError)?.kind, kind) }
+    }
+  }
+
+  @MainActor
+  func testRemoteStreamsIgnoreTextAfterSuccessfulTerminal() async throws {
+    let fixtures: [(AIProvider, String)] = [
+      (.openAI, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Complete\"}\n\ndata: {\"type\":\"response.completed\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Late\"}\n\n"),
+      (.claude, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Complete\"}}\n\ndata: {\"type\":\"message_stop\"}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Late\"}}\n\n"),
+      (.gemini, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Complete\"}]},\"finishReason\":\"STOP\"}]}\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Late\"}]}}]}\n\n"),
+      (.ollama, "{\"message\":{\"role\":\"assistant\",\"content\":\"Complete\"},\"done\":true}\n{\"message\":{\"role\":\"assistant\",\"content\":\"Late\"},\"done\":false}\n")
+    ]
+    for (provider, payload) in fixtures {
+      var updates: [String] = []
+      let output = try await providerFixture(provider: provider, payload: payload).request(input: "Fixture", onPartialResponse: { updates.append($0) })
+      XCTAssertEqual(output, "Complete")
+      XCTAssertEqual(updates, ["Complete"])
+    }
+  }
+
+  func testExplicitIncompleteNonstreamOutputIsNotSuccessful() async {
+    let fixtures: [(AIProvider, String)] = [
+      (.openAI, #"{"id":"fixture","model":"fixture","status":"incomplete","output":[{"content":[{"type":"output_text","text":"Partial"}]}]}"#),
+      (.claude, #"{"content":[{"type":"text","text":"Partial"}],"stop_reason":"max_tokens"}"#),
+      (.gemini, #"{"candidates":[{"content":{"parts":[{"text":"Partial"}]},"finishReason":"MAX_TOKENS"}]}"#),
+      (.ollama, #"{"message":{"role":"assistant","content":"Partial"},"done":false}"#)
+    ]
+    for (provider, payload) in fixtures {
+      do { _ = try await providerFixture(provider: provider, payload: payload).request(input: "Fixture"); XCTFail("Incomplete output must fail") }
+      catch { XCTAssertEqual((error as? AIServiceError)?.kind, .incompleteResponse) }
+    }
+  }
+
+  func testGeminiCancellationDoesNotExposeTransportDescription() async {
+    let secret = "PRIVATE-CANCELLATION-URL-KEY"
+    let settings = MockProviderSettings(); settings.geminiAPIKey = "fixture"
+    var logs: [String] = []
+    let session = stubSession { _ in throw NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, userInfo: [NSLocalizedDescriptionKey: secret]) }
+    do { _ = try await GeminiClient(session: session, settingsStore: settings, log: { logs.append($0) }).request(input: "Fixture"); XCTFail("Expected cancellation") }
+    catch {
+      XCTAssertEqual((error as? AIServiceError)?.kind, .cancellation)
+      XCTAssertFalse(error.localizedDescription.contains(secret))
+      XCTAssertFalse((error as? AIServiceError)?.connectionDescription.contains(secret) == true)
+      XCTAssertFalse(logs.joined().contains(secret))
+    }
   }
 
   private func stubSession(
@@ -749,6 +885,7 @@ final class AIProviderTests: XCTestCase {
 }
 
 private final class MockProviderSettings: AIProviderSettings {
+  var authorizedCloudProviders: Set<AIProvider> = []
   var aiProvider: AIProvider = .openAI
   var aiFallbackEnabled = true
   var openAIModel: OpenAIModel = .gpt5

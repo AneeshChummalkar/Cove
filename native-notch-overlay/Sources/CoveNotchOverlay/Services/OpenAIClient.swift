@@ -3,6 +3,7 @@ import Foundation
 struct OpenAIResponse: Decodable {
   let id: String
   let model: String
+  let status: String?
   let output: [OutputItem]
 
   var outputText: String {
@@ -41,6 +42,7 @@ struct OpenAIAPIError: Decodable {
 
 enum OpenAIClientError: LocalizedError {
   case missingAPIKey
+  case emptyResponse, incompleteResponse, failedResponse
   case invalidResponse
   case requestEncoding(Error)
   case transport(Error)
@@ -50,46 +52,52 @@ enum OpenAIClientError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .missingAPIKey:
-      return "No OpenAI API key is configured."
-    case .invalidResponse:
-      return "OpenAI returned an invalid HTTP response."
-    case .requestEncoding(let error):
-      return "The OpenAI request could not be encoded: \(error.localizedDescription)"
-    case .transport(let error):
-      return "The OpenAI request failed: \(error.localizedDescription)"
-    case .api(let statusCode, let error):
-      return "OpenAI returned HTTP \(statusCode): \(error.message)"
-    case .response(let error):
-      return "OpenAI could not complete the response: \(error.message)"
-    case .responseDecoding(let error):
-      return "The OpenAI response could not be decoded: \(error.localizedDescription)"
+    case .failedResponse: return "OpenAI reported a failed response."
+    case .emptyResponse: return "OpenAI returned an empty response."
+    case .incompleteResponse: return "OpenAI did not complete the response."
+    case .missingAPIKey: return "No OpenAI API key is configured."
+    case .invalidResponse: return "OpenAI returned an invalid HTTP response."
+    case .requestEncoding: return "The OpenAI request could not be encoded."
+    case .transport: return "The OpenAI request failed."
+    case .api(let statusCode, _): return "OpenAI returned HTTP \(statusCode)."
+    case .response: return "OpenAI could not complete the response."
+    case .responseDecoding: return "The OpenAI response could not be decoded."
     }
   }
 
   var aiServiceError: AIServiceError {
     switch self {
+    case .failedResponse: return .provider(provider: .openAI, kind: .requestFailed)
+    case .emptyResponse: return .provider(provider: .openAI, kind: .emptyResponse)
+    case .incompleteResponse: return .provider(provider: .openAI, kind: .incompleteResponse)
     case .missingAPIKey:
       return .provider(provider: .openAI, kind: .missingCredential)
-    case .transport:
-      return .provider(provider: .openAI, kind: .unavailable)
-    case .api(let statusCode, let error):
+    case .transport(let error):
+      if error is CancellationError || (error as? URLError)?.code == .cancelled {
+        return .provider(provider: .openAI, kind: .cancellation, message: nil)
+      }
+      return .provider(provider: .openAI, kind: (error as? URLError)?.code == .timedOut ? .timeout : .transport, message: nil)
+    case .api(let statusCode, _):
       if statusCode == 401 || statusCode == 403 {
         return .provider(provider: .openAI, kind: .authentication)
       }
-      if statusCode == 408 || statusCode == 429 || statusCode >= 500 {
+      if statusCode == 408 || statusCode == 504 {
+        return .provider(provider: .openAI, kind: .timeout, message: nil)
+      }
+      if statusCode == 429 { return .provider(provider: .openAI, kind: .rateLimited) }
+      if statusCode >= 500 {
         return .provider(provider: .openAI, kind: .unavailable)
       }
       return .provider(
         provider: .openAI,
         kind: .requestFailed,
-        message: error.message
+        message: nil
       )
-    case .response(let error):
+    case .response:
       return .provider(
         provider: .openAI,
         kind: .requestFailed,
-        message: error.message
+        message: nil
       )
     case .invalidResponse, .requestEncoding, .responseDecoding:
       return .provider(provider: .openAI, kind: .invalidResponse)
@@ -165,6 +173,7 @@ final class OpenAIClient {
     request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
     var output = ""
+    var completed = false
     do {
       try await streamingHTTPClient.sendServerSentEvents(
         request,
@@ -177,10 +186,17 @@ final class OpenAIClient {
           stream: true
         )
       ) { data in
+        guard !completed else { return }
         let event = try JSONDecoder().decode(StreamEvent.self, from: data)
         if event.type == "response.output_text.delta", let delta = event.delta {
           output += delta
           await onPartialResponse(output)
+        } else if event.type == "response.completed" {
+          completed = true
+        } else if event.type == "response.failed" {
+          throw OpenAIClientError.failedResponse
+        } else if event.type == "response.incomplete" {
+          throw OpenAIClientError.incompleteResponse
         } else if event.type == "error", let error = event.error {
           throw OpenAIClientError.response(error)
         }
@@ -193,16 +209,10 @@ final class OpenAIClient {
       throw OpenAIClientError.responseDecoding(error)
     }
 
+    guard completed else { throw OpenAIClientError.incompleteResponse }
     let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedOutput.isEmpty else {
-      throw OpenAIClientError.response(
-        OpenAIAPIError(
-          message: "OpenAI returned an empty response.",
-          type: nil,
-          code: nil,
-          param: nil
-        )
-      )
+      throw OpenAIClientError.emptyResponse
     }
     return trimmedOutput
   }

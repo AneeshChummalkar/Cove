@@ -93,7 +93,7 @@ final class CoveLocalTests: XCTestCase {
       (.unsupportedHardware, "isn't supported"),
       (.appleIntelligenceDisabled, "Turn on Apple Intelligence"),
       (.modelNotReady, "still downloading"),
-      (.noCompatibleModel, "No compatible")
+      (.noCompatibleModel, "unrecognized")
     ]
 
     for (reason, expectedText) in reasons {
@@ -141,7 +141,7 @@ final class CoveLocalTests: XCTestCase {
     XCTAssertFalse(output.isEmpty)
     let ttft = Double((firstTokenTime ?? end) - start) / 1_000_000_000
     let total = Double(end - start) / 1_000_000_000
-    print("[CoveLocalBenchmark] TTFT=\(ttft)s total=\(total)s output=\(output)")
+    print("[CoveLocalBenchmark] TTFT=\(ttft)s total=\(total)s nonempty=\(!output.isEmpty)")
   }
 
   func testLiveCoveLocalIdentityWhenExplicitlyEnabled() async throws {
@@ -166,7 +166,7 @@ final class CoveLocalTests: XCTestCase {
 
     for identityCase in cases {
       let response = try await runtime.request(input: identityCase.prompt).lowercased()
-      XCTAssertTrue(identityCase.validate(response), "\(identityCase.prompt): \(response)")
+      XCTAssertTrue(identityCase.validate(response), "Cove Local identity check failed for a fixed test case.")
     }
   }
 }

@@ -1,10 +1,25 @@
 import AppKit
 
 final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
+  private var cloudPermissions: [AIProvider: NSSwitch] = [:]
   private let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
   private let apiKeyField = NSSecureTextField()
   private let testConnectionButton = PillButton(title: "Test Connection", style: .tinted)
-  private var isTestingConnection = false
+  private(set) var isTestingConnection = false
+  // Injectable presentation seam for deterministic lifecycle checks; production uses NSAlert.
+  var connectionAlertPresenter: ((String, String, NSAlert.Style) -> Void)?
+  private var connectionTestID: UUID?
+  private var connectionTestTask: Task<Void, Never>?
+
+  override func viewWillDisappear() {
+    super.viewWillDisappear()
+    connectionTestID = nil
+    connectionTestTask?.cancel()
+    connectionTestTask = nil
+    isTestingConnection = false
+    testConnectionButton.title = "Test Connection"
+    updateTestConnectionButton()
+  }
 
   override var sectionTitle: String { "AI" }
   override var sectionSubtitle: String? {
@@ -56,6 +71,18 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     addCard(configurationCard)
     updateConfigurationControls()
 
+    let privacyCard = SettingsCard(title: "Cloud privacy")
+    for provider in AIProvider.cloudProviders {
+      let control = NSSwitch()
+      control.state = SettingsStore.shared.authorizedCloudProviders.contains(provider) ? .on : .off
+      control.target = self
+      control.action = #selector(cloudPermissionChanged(_:))
+      cloudPermissions[provider] = control
+      privacyCard.addRow(SettingsRow(title: "Allow \(provider.displayName)",
+        subtitle: "Permit new requests and eligible context to this provider. Local-only history stays local.", accessory: control))
+    }
+    addCard(privacyCard)
+
     let runtimeCard = SettingsCard(title: "Future Runtime")
     runtimeCard.addRow(SettingsRow(
       title: "Agent Mode",
@@ -69,6 +96,13 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
       accessory: SettingsControlFactory.placeholderSwitch()
     ))
     addCard(runtimeCard)
+  }
+
+  @objc private func cloudPermissionChanged(_ sender: NSSwitch) {
+    guard let provider = cloudPermissions.first(where: { $0.value === sender })?.key else { return }
+    var allowed = SettingsStore.shared.authorizedCloudProviders
+    if sender.state == .on { allowed.insert(provider) } else { allowed.remove(provider) }
+    SettingsStore.shared.authorizedCloudProviders = allowed
   }
 
   func controlTextDidEndEditing(_ notification: Notification) {
@@ -158,9 +192,6 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
       return
     }
 
-    isTestingConnection = true
-    testConnectionButton.title = "Testing..."
-    updateTestConnectionButton()
     let selectedModel = provider == .gemini
       ? GeminiClient.apiModelIdentifier(for: SettingsStore.shared.geminiModel)
       : selectedModelDisplayName(for: provider)
@@ -170,16 +201,65 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
           + SettingsStore.shared.geminiModel.rawValue
       )
     }
-    let service = AIServiceFactory.makeSelectedService()
+    let frozen = FrozenProviderSettings(SettingsStore.shared)
+    let service = AIServiceFactory.makeSelectedService(settingsStore: frozen)
+    let request = ModelRequest(message: "Reply with OK.",
+      preferences: .init(provider: provider, models: frozen.preferences.models, fallbackEnabled: false),
+      privacy: .init(cloudProviders: frozen.authorizedCloudProviders), permittedDestinations: [provider],
+      deadline: Date().addingTimeInterval(45))
     if provider == .gemini {
       print("[Gemini][Connection Test] Provider service instantiated")
     }
 
-    Task { [weak self] in
-      do {
-        _ = try await service.request(input: "Reply with OK.")
+    startConnectionTest(provider: provider, selectedModel: selectedModel, service: service, request: request)
+  }
+
+  // The button and tests use the same task ownership and disappearance path.
+  @discardableResult
+  func startConnectionTest(provider: AIProvider, selectedModel: String, service: any AIService, request: ModelRequest? = nil,
+                           runtime: any LocalInferenceRuntime = CoveLocalRuntime.shared) -> Task<Void, Never>? {
+    guard !isTestingConnection else { return nil }
+    let testID = UUID()
+    connectionTestID = testID
+    isTestingConnection = true
+    testConnectionButton.title = "Testing..."
+    updateTestConnectionButton()
+    let deadline = request?.deadline ?? Date().addingTimeInterval(45)
+    let generate: () async throws -> String = {
+      if let request { return try await service.request(request, onPartialResponse: nil) }
+      return try await service.request(input: "Reply with OK.")
+    }
+    connectionTestTask = Task { [weak self] in
+      if provider == .coveLocal {
+        let report = await LocalConnectionTester(runtime: runtime).run(deadline: deadline) {
+          try await ModelRequestDeadline.run(deadline: deadline, provider: provider) {
+            try await generate()
+          }
+        }
         await MainActor.run {
-          guard let self else { return }
+          guard let self, !Task.isCancelled, self.connectionTestID == testID else { return }
+          self.connectionTestID = nil
+          self.connectionTestTask = nil
+          self.isTestingConnection = false
+          self.testConnectionButton.title = "Test Connection"
+          self.updateTestConnectionButton()
+          self.showAlert(message: report.generationSucceeded ? "Connected successfully." : "Connection failed.",
+            information: "Provider: Cove Local\nModel: \(selectedModel)\n\n" + report.userMessage,
+            style: report.generationSucceeded ? .informational : .warning)
+        }
+        return
+      }
+      do {
+        let output = try await ModelRequestDeadline.run(deadline: deadline, provider: provider) {
+          try await generate()
+        }
+        guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          throw AIServiceError.provider(provider: provider, kind: .emptyResponse)
+        }
+        await MainActor.run {
+          guard let self, !Task.isCancelled, self.connectionTestID == testID else { return }
+          self.connectionTestID = nil
+          self.connectionTestTask = nil
           self.isTestingConnection = false
           self.testConnectionButton.title = "Test Connection"
           self.updateTestConnectionButton()
@@ -191,7 +271,9 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
         }
       } catch {
         await MainActor.run {
-          guard let self else { return }
+          guard let self, !Task.isCancelled, self.connectionTestID == testID else { return }
+          self.connectionTestID = nil
+          self.connectionTestTask = nil
           self.isTestingConnection = false
           self.testConnectionButton.title = "Test Connection"
           self.updateTestConnectionButton()
@@ -206,6 +288,7 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
         }
       }
     }
+    return connectionTestTask
   }
 
   private func geminiCredentialFailure() -> String? {
@@ -233,7 +316,7 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
     provider: AIProvider
   ) -> String {
     guard let serviceError = error as? AIServiceError else {
-      return error.localizedDescription
+      return "The selected provider could not complete the connection test. Try again."
     }
     guard provider == .gemini else {
       return serviceError.connectionDescription
@@ -300,6 +383,7 @@ final class AIViewController: BaseSectionViewController, NSTextFieldDelegate {
   }
 
   private func showAlert(message: String, information: String, style: NSAlert.Style) {
+    if let connectionAlertPresenter { connectionAlertPresenter(message, information, style); return }
     let alert = NSAlert()
     alert.messageText = message
     alert.informativeText = information

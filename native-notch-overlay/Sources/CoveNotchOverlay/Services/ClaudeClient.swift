@@ -38,6 +38,10 @@ final class ClaudeClient {
           stream: nil
         )
       )
+      if response.stopReason == "refusal" { throw AIServiceError.provider(provider: .claude, kind: .refusal) }
+      if response.stopReason == "max_tokens" || response.stopReason == "model_context_window_exceeded" {
+        throw AIServiceError.provider(provider: .claude, kind: .incompleteResponse)
+      }
       let output = response.content
         .filter { $0.type == "text" }
         .compactMap(\.text)
@@ -76,6 +80,7 @@ final class ClaudeClient {
     request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
     var output = ""
+    var completed = false
     do {
       try await streamingHTTPClient.sendServerSentEvents(
         request,
@@ -87,17 +92,25 @@ final class ClaudeClient {
           stream: true
         )
       ) { data in
+        guard !completed else { return }
         let event = try JSONDecoder().decode(StreamEvent.self, from: data)
         if event.type == "content_block_delta",
            event.delta?.type == "text_delta",
            let text = event.delta?.text {
           output += text
           await onPartialResponse(output)
-        } else if event.type == "error", let error = event.error {
+        } else if event.type == "message_delta", let reason = event.delta?.stopReason {
+          if reason == "refusal" { throw AIServiceError.provider(provider: .claude, kind: .refusal) }
+          if reason == "max_tokens" || reason == "model_context_window_exceeded" {
+            throw AIServiceError.provider(provider: .claude, kind: .incompleteResponse)
+          }
+        } else if event.type == "message_stop" {
+          completed = true
+        } else if event.type == "error", event.error != nil {
           throw AIServiceError.provider(
             provider: .claude,
             kind: .requestFailed,
-            message: error.message
+            message: nil
           )
         }
       }
@@ -113,6 +126,7 @@ final class ClaudeClient {
       throw AIServiceError.provider(provider: .claude, kind: .invalidResponse)
     }
 
+    guard completed else { throw AIServiceError.provider(provider: .claude, kind: .incompleteResponse) }
     let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedOutput.isEmpty else {
       throw AIServiceError.provider(provider: .claude, kind: .emptyResponse)
@@ -153,6 +167,8 @@ final class ClaudeClient {
 
   private struct ResponseBody: Decodable {
     let content: [Content]
+    let stopReason: String?
+    enum CodingKeys: String, CodingKey { case content; case stopReason = "stop_reason" }
   }
 
   private struct Content: Decodable {
@@ -175,7 +191,9 @@ final class ClaudeClient {
   }
 
   private struct StreamDelta: Decodable {
-    let type: String
+    let type: String?
     let text: String?
+    let stopReason: String?
+    enum CodingKeys: String, CodingKey { case type, text; case stopReason = "stop_reason" }
   }
 }

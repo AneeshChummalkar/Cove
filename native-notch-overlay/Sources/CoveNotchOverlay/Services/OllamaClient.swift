@@ -28,12 +28,18 @@ final class OllamaClient {
     }
 
     var output = ""
+    var completed = false
     do {
       try await streamingHTTPClient.sendNewlineDelimitedJSON(
         request,
         body: requestBody(input: input, stream: true)
       ) { data in
+        guard !completed else { return }
         let response = try JSONDecoder().decode(ResponseBody.self, from: data)
+        if response.done == true {
+          guard response.doneReason != "length" else { throw AIServiceError.provider(provider: .ollama, kind: .incompleteResponse) }
+          completed = true
+        }
         let delta = response.message.content
         guard !delta.isEmpty else { return }
         output += delta
@@ -51,6 +57,7 @@ final class OllamaClient {
       throw AIServiceError.provider(provider: .ollama, kind: .invalidResponse)
     }
 
+    guard completed else { throw AIServiceError.provider(provider: .ollama, kind: .incompleteResponse) }
     let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedOutput.isEmpty else {
       throw AIServiceError.provider(provider: .ollama, kind: .emptyResponse)
@@ -84,6 +91,9 @@ final class OllamaClient {
         request,
         body: requestBody(input: input, stream: false)
       )
+      if response.done == false || response.doneReason == "length" {
+        throw AIServiceError.provider(provider: .ollama, kind: .incompleteResponse)
+      }
       let output = response.message.content
         .trimmingCharacters(in: .whitespacesAndNewlines)
       guard !output.isEmpty else {
@@ -133,6 +143,9 @@ final class OllamaClient {
 
   private struct ResponseBody: Decodable {
     let message: Message
+    let done: Bool?
+    let doneReason: String?
+    enum CodingKeys: String, CodingKey { case message, done; case doneReason = "done_reason" }
   }
 
   private struct ErrorEnvelope: Decodable {

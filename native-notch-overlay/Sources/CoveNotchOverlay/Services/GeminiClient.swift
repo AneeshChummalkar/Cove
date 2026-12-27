@@ -24,30 +24,38 @@ final class GeminiClient {
   ) async throws -> String {
     let configuration = try requestConfiguration(streaming: true)
     var output = ""
+    var completed = false
 
     do {
       try await streamingHTTPClient.sendServerSentEvents(
         configuration.request,
         body: requestBody(input: input)
       ) { data in
+        guard !completed else { return }
         let response: ResponseBody
         do {
           response = try JSONDecoder().decode(ResponseBody.self, from: data)
         } catch {
           throw GeminiResponseDecodingError(underlying: error)
         }
+        for candidate in response.candidates {
+          if let reason = candidate.finishReason {
+            try self.requireSuccessfulFinish(reason)
+            completed = true
+          }
+        }
         let delta = response.candidates
-          .flatMap(\.content.parts)
+          .flatMap { $0.content?.parts ?? [] }
           .compactMap(\.text)
           .joined()
         guard !delta.isEmpty else { return }
         output += delta
         await onPartialResponse(output)
       }
-    } catch let error as GeminiResponseDecodingError {
+    } catch is GeminiResponseDecodingError {
       throw failure(
         kind: .invalidResponse,
-        reason: "Gemini JSON decoding failed: \(error.underlying.localizedDescription)"
+        reason: "Gemini JSON decoding failed: [redacted error detail]"
       )
     } catch let error as JSONHTTPClientError {
       throw streamingFailure(
@@ -61,6 +69,7 @@ final class GeminiClient {
       throw transportFailure(error)
     }
 
+    guard completed else { throw AIServiceError.provider(provider: .gemini, kind: .incompleteResponse) }
     let trimmedOutput = output.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedOutput.isEmpty else {
       throw failure(
@@ -78,10 +87,10 @@ final class GeminiClient {
     do {
       request.httpBody = try JSONEncoder().encode(requestBody(input: input))
     } catch {
-      log("[Gemini] Request construction failed: \(error.localizedDescription)")
+      log("[Gemini] Request construction failed: [redacted error detail]")
       throw failure(
         kind: .invalidResponse,
-        reason: "Gemini request construction failed: \(error.localizedDescription)"
+        reason: "Gemini request construction failed: [redacted error detail]"
       )
     }
 
@@ -117,16 +126,19 @@ final class GeminiClient {
     do {
       responseBody = try JSONDecoder().decode(ResponseBody.self, from: data)
     } catch {
-      log("[Gemini] JSON decoding failed: \(error.localizedDescription)")
+      log("[Gemini] JSON decoding failed: [redacted error detail]")
       throw failure(
         kind: .invalidResponse,
         reason: "Gemini JSON decoding failed after HTTP \(httpResponse.statusCode): "
-          + error.localizedDescription
+          + "The response did not match the expected JSON structure."
       )
     }
 
+    for candidate in responseBody.candidates {
+      if let reason = candidate.finishReason { try self.requireSuccessfulFinish(reason) }
+    }
     let output = responseBody.candidates
-      .flatMap(\.content.parts)
+      .flatMap { $0.content?.parts ?? [] }
       .compactMap(\.text)
       .joined()
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -208,11 +220,11 @@ final class GeminiClient {
     endpoint: URL
   ) -> AIServiceError {
     switch error {
-    case .requestEncoding(let underlying):
-      log("[Gemini] Request construction failed: \(underlying.localizedDescription)")
+    case .requestEncoding:
+      log("[Gemini] Request construction failed: [redacted error detail]")
       return failure(
         kind: .invalidResponse,
-        reason: "Gemini request construction failed: \(underlying.localizedDescription)"
+        reason: "Gemini request construction failed: [redacted error detail]"
       )
     case .transport(let underlying):
       return transportFailure(underlying)
@@ -230,11 +242,11 @@ final class GeminiClient {
         model: model,
         endpoint: endpoint
       )
-    case .responseDecoding(let underlying):
-      log("[Gemini] JSON decoding failed: \(underlying.localizedDescription)")
+    case .responseDecoding:
+      log("[Gemini] JSON decoding failed: [redacted error detail]")
       return failure(
         kind: .invalidResponse,
-        reason: "Gemini JSON decoding failed: \(underlying.localizedDescription)"
+        reason: "Gemini JSON decoding failed: [redacted error detail]"
       )
     }
   }
@@ -247,9 +259,10 @@ final class GeminiClient {
   ) -> AIServiceError {
     let apiError = try? JSONDecoder().decode(ErrorEnvelope.self, from: data).error
     let message = nonEmpty(apiError?.message) ?? "No error message was returned."
-    let apiStatus = nonEmpty(apiError?.status).map { " / \($0)" } ?? ""
+    let knownStatuses: Set<String> = ["INVALID_ARGUMENT", "NOT_FOUND", "PERMISSION_DENIED", "UNAUTHENTICATED", "RESOURCE_EXHAUSTED", "INTERNAL", "UNAVAILABLE", "DEADLINE_EXCEEDED"]
+    let apiStatus = nonEmpty(apiError?.status).flatMap { knownStatuses.contains($0) ? " / \($0)" : nil } ?? ""
     let reason = apiError?.details?.compactMap(\.reason).first
-    let suffix = "HTTP \(statusCode)\(apiStatus): \(message)"
+    let suffix = "HTTP \(statusCode)\(apiStatus)"
 
     if reason == "API_KEY_INVALID"
       || message.localizedCaseInsensitiveContains("api key not valid")
@@ -283,14 +296,14 @@ final class GeminiClient {
     switch statusCode {
     case 408, 504:
       return failure(
-        kind: .unavailable,
+        kind: .timeout,
         reason: presentedReason(summary: "Request timed out.", detail: suffix)
       )
     case 429:
       return failure(
-        kind: .unavailable,
+        kind: .rateLimited,
         reason: presentedReason(
-          summary: "Quota exceeded. Please retry later.",
+          summary: "Request limited. Please retry later.",
           detail: suffix
         )
       )
@@ -321,25 +334,37 @@ final class GeminiClient {
     }
   }
 
+  private func requireSuccessfulFinish(_ reason: String) throws {
+    switch reason {
+    case "STOP": return
+    case "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+      throw AIServiceError.provider(provider: .gemini, kind: .guardrail)
+    default: throw AIServiceError.provider(provider: .gemini, kind: .incompleteResponse)
+    }
+  }
+
   private func presentedReason(summary: String, detail: String) -> String {
     "\(summary)\n\n\(detail)"
   }
 
   private func transportFailure(_ error: Error) -> AIServiceError {
+    if error is CancellationError || (error as? URLError)?.code == .cancelled {
+      return failure(kind: .cancellation, reason: "The Gemini request was cancelled.")
+    }
     if let urlError = error as? URLError, urlError.code == .timedOut {
       let reason = "Gemini request timed out after 45 seconds."
       log("[Gemini] \(reason)")
-      return failure(kind: .unavailable, reason: reason)
+      return failure(kind: .timeout, reason: reason)
     }
 
     let reason: String
     if let urlError = error as? URLError {
-      reason = "Gemini network failure (\(urlError.code.rawValue)): \(urlError.localizedDescription)"
+      reason = "Gemini network failure (\(urlError.code.rawValue)): [redacted error detail]"
     } else {
-      reason = "Gemini network failure: \(error.localizedDescription)"
+      reason = "Gemini network failure: [redacted error detail]"
     }
     log("[Gemini] \(reason)")
-    return failure(kind: .unavailable, reason: reason)
+    return failure(kind: .transport, reason: reason)
   }
 
   private func failure(
@@ -383,7 +408,8 @@ final class GeminiClient {
   }
 
   private struct Candidate: Decodable {
-    let content: Content
+    let content: Content?
+    let finishReason: String?
   }
 
   private struct ErrorEnvelope: Decodable {

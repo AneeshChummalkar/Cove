@@ -5,6 +5,7 @@ enum LocalRuntimeUnavailableReason: Equatable, Sendable {
   case unsupportedHardware
   case appleIntelligenceDisabled
   case modelNotReady
+  case frameworkUnavailable
   case noCompatibleModel
 
   var userMessage: String {
@@ -17,8 +18,10 @@ enum LocalRuntimeUnavailableReason: Equatable, Sendable {
       return "Turn on Apple Intelligence in System Settings to use Cove Local."
     case .modelNotReady:
       return "Cove Local's on-device model is still downloading or isn't ready."
+    case .frameworkUnavailable:
+      return LocalModelFailureCategory.frameworkUnavailable.userMessage
     case .noCompatibleModel:
-      return "No compatible Cove Local model is available on this Mac."
+      return LocalModelFailureCategory.modelUnavailable.userMessage
     }
   }
 }

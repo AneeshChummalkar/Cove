@@ -91,7 +91,7 @@ enum OllamaModel: String, CaseIterable {
 final class SettingsStore {
   static let shared = SettingsStore()
 
-  private let defaults = UserDefaults.standard
+  private let defaults: UserDefaults
   private let appearanceModeKey = "cove.settings.appearanceMode"
   private let aiProviderKey = "cove.settings.aiProvider"
   private let aiFallbackEnabledKey = "cove.settings.aiFallbackEnabled"
@@ -100,7 +100,9 @@ final class SettingsStore {
   private let geminiModelKey = "cove.settings.geminiModel"
   private let ollamaModelKey = "cove.settings.ollamaModel"
 
-  private init() {}
+  private init() { defaults = .standard }
+
+  init(defaults: UserDefaults) { self.defaults = defaults }
 
   var appearanceMode: AppearanceMode {
     get {
@@ -119,6 +121,11 @@ final class SettingsStore {
     set {
       defaults.set(newValue.rawValue, forKey: aiProviderKey)
     }
+  }
+
+  var authorizedCloudProviders: Set<AIProvider> {
+    get { Set((defaults.stringArray(forKey: "cove.settings.authorizedCloudProviders") ?? []).compactMap(AIProvider.init(rawValue:))).intersection(AIProvider.cloudProviders) }
+    set { defaults.set(newValue.intersection(AIProvider.cloudProviders).map(\.rawValue).sorted(), forKey: "cove.settings.authorizedCloudProviders") }
   }
 
   var aiFallbackEnabled: Bool {

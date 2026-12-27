@@ -81,35 +81,48 @@ final class ConversationViewModel: ObservableObject {
     @escaping AIResponseUpdate
   ) async throws -> String
 
-  private struct Turn {
-    let user: String
-    let assistant: String
-  }
-
   @Published private(set) var state: ConversationPresentationState = .idle
 
   var onPresentationFinished: (() -> Void)?
 
+  private let serviceFactory: @MainActor (FrozenProviderSettings, URLSession) -> any AIService
+  private let usesFactory: Bool
+  private let providerSession: URLSession
+  private let providerSettings: any AIProviderSettings
+  private let contextStore: SessionContextStore
+  private let contextSelector: ContextSelector
+  private(set) var lastContextSelection: ContextSelectionMetadata?
   private let request: Request
   private let streamingRequest: StreamingRequest?
   private let minimumThinkingDurationNanoseconds: UInt64
   private let responseDisplayDuration: (String) -> UInt64
   private let failureDisplayDurationNanoseconds: UInt64
   private let diagnosticsLog: (String) -> Void
+  private var activeRequestID = UUID()
   private var presentationTask: Task<Void, Never>?
-  private var turns: [Turn] = []
-
-  private static let maximumContextTurns = 6
 
   init(
     request: Request? = nil,
+    providerSettings: any AIProviderSettings = SettingsStore.shared,
+    providerSession: URLSession = .shared,
+    serviceFactory: @escaping @MainActor (FrozenProviderSettings, URLSession) -> any AIService = {
+      AIServiceFactory.makeService(settingsStore: $0, session: $1)
+    },
     streamingRequest: StreamingRequest? = nil,
+    contextStore: SessionContextStore? = nil,
+    contextSelector: ContextSelector = ContextSelector(),
     minimumThinkingDurationNanoseconds: UInt64 = 650_000_000,
     responseDisplayDuration: @escaping (String) -> UInt64 =
       ConversationViewModel.readableDisplayDuration,
     failureDisplayDurationNanoseconds: UInt64 = 3_500_000_000,
     diagnosticsLog: @escaping (String) -> Void = { print($0) }
   ) {
+    self.serviceFactory = serviceFactory
+    self.contextStore = contextStore ?? SessionContextStore()
+    self.contextSelector = contextSelector
+    self.providerSession = providerSession
+    self.providerSettings = providerSettings
+    self.usesFactory = request == nil && streamingRequest == nil
     self.request = request ?? { input in
       try await AIServiceFactory.makeService().request(input: input)
     }
@@ -135,12 +148,30 @@ final class ConversationViewModel: ObservableObject {
     presentationTask?.cancel()
   }
 
-  func sendMessage(_ message: String) {
-    let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return }
+  // A local planner handoff must retain its original provider snapshot.
+  func captureLocalSettings() -> FrozenProviderSettings? {
+    guard usesFactory else { return nil }
+    return FrozenProviderSettings(providerSettings, selectedProvider: .coveLocal)
+  }
+
+  func sendMessage(_ message: String, settingsSnapshot: FrozenProviderSettings? = nil, deadline: Date? = nil) {
+    let text = message
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
     presentationTask?.cancel()
     state = .thinking
+    let frozen = usesFactory ? (settingsSnapshot ?? FrozenProviderSettings(providerSettings)) : nil
+    let transmission: ContextTransmission = frozen.map {
+      AIProvider.cloudProviders.contains($0.aiProvider) ? .permittedProviders($0.authorizedCloudProviders.union([.ollama, .coveLocal])) : .localOnly
+    } ?? .localOnly
+    let sessionID = contextStore.sessionID
+    let contextGeneration = contextStore.generation
+    let deadline = deadline ?? Date().addingTimeInterval(45)
+    let requestID = UUID()
+    activeRequestID = requestID
+    let turns = contextStore.turns
+    lastContextSelection = nil
+    let service = frozen.map { serviceFactory($0, providerSession) }
 
     presentationTask = Task { @MainActor [weak self] in
       guard let self else { return }
@@ -148,15 +179,38 @@ final class ConversationViewModel: ObservableObject {
       let thinkingStartedAt = DispatchTime.now().uptimeNanoseconds
       let requestStartedAt = DispatchTime.now().uptimeNanoseconds
       var receivedPartialResponse = false
+      var acceptingPartials = true
+      var resultTransmission = transmission
       let result: Result<String, Error>
       do {
-        let input = contextualInput(for: text)
-        if let streamingRequest {
+        defer { acceptingPartials = false }
+        try Task.checkCancellation()
+        let provider = frozen?.aiProvider ?? .coveLocal
+        let selection = try contextSelector.select(message: text, turns: turns, sessionID: sessionID, provider: provider)
+        try Task.checkCancellation()
+        guard contextStore.generation == contextGeneration else { throw CancellationError() }
+        resultTransmission = selection.inheritedTransmission(from: transmission, sessionID: sessionID)
+        lastContextSelection = selection.metadata
+        let input = ModelRequest.renderInput(message: text, context: selection.items)
+        if let service, let settings = frozen {
+          let modelRequest = ModelRequest(id: requestID, sessionID: sessionID, cancellationGeneration: contextGeneration, message: text,
+            preferences: settings.preferences, privacy: .init(cloudProviders: settings.authorizedCloudProviders),
+            permittedDestinations: Set(AIProvider.allCases), context: selection.items, deadline: deadline, contextSelection: selection.metadata)
+          result = .success(try await service.request(modelRequest, onPartialResponse: { [weak self] partial in
+            guard let self, !Task.isCancelled, acceptingPartials, activeRequestID == requestID,
+                  contextStore.sessionID == sessionID, contextStore.generation == contextGeneration, Date() < deadline else { return }
+            let displayText = NotchResponseFormatter.displayText(from: partial)
+            guard !displayText.isEmpty, state != .response(displayText) else { return }
+            receivedPartialResponse = true
+            state = .response(displayText)
+          }))
+        } else if let streamingRequest {
           result = .success(
             try await streamingRequest(input) { [weak self] partialResponse in
-              guard let self, !Task.isCancelled else { return }
+              guard let self, !Task.isCancelled, acceptingPartials, activeRequestID == requestID,
+                  contextStore.sessionID == sessionID, contextStore.generation == contextGeneration, Date() < deadline else { return }
               let displayText = NotchResponseFormatter.displayText(from: partialResponse)
-              guard !displayText.isEmpty else { return }
+              guard !displayText.isEmpty, state != .response(displayText) else { return }
 
               receivedPartialResponse = true
               state = .response(displayText)
@@ -165,7 +219,22 @@ final class ConversationViewModel: ObservableObject {
         } else {
           result = .success(try await request(input))
         }
+      } catch is CancellationError {
+        guard !Task.isCancelled else { return }
+        state = .idle
+        presentationTask = nil
+        onPresentationFinished?()
+        return
       } catch {
+        guard !Task.isCancelled else { return }
+        if (error as? AIServiceError)?.kind == .cancellation
+          || (error as? LocalModelFailure)?.category == .cancellation
+          || (error as? URLError)?.code == .cancelled {
+          state = .idle
+          presentationTask = nil
+          onPresentationFinished?()
+          return
+        }
         result = .failure(error)
       }
 
@@ -183,7 +252,8 @@ final class ConversationViewModel: ObservableObject {
           nanoseconds: minimumThinkingDurationNanoseconds - thinkingElapsed
         )
       }
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, activeRequestID == requestID, contextStore.sessionID == sessionID,
+            contextStore.generation == contextGeneration else { return }
 
       let displayDuration: UInt64
       switch result {
@@ -193,7 +263,9 @@ final class ConversationViewModel: ObservableObject {
           state = .failure("Cove didn’t return a response.")
           displayDuration = failureDisplayDurationNanoseconds
         } else {
-          remember(user: text, assistant: displayText)
+          if contextStore.generation == contextGeneration {
+            contextStore.append(requestID: requestID, user: text, assistant: displayText, transmission: resultTransmission)
+          }
           state = .response(displayText)
           displayDuration = responseDisplayDuration(displayText)
         }
@@ -225,12 +297,14 @@ final class ConversationViewModel: ObservableObject {
   }
 
   func beginThinking() {
+    activeRequestID = UUID()
     presentationTask?.cancel()
     presentationTask = nil
     state = .thinking
   }
 
   func presentFailure(_ error: Error) {
+    activeRequestID = UUID()
     presentationTask?.cancel()
     state = .failure(Self.failureMessage(for: error))
     let failureDuration = failureDisplayDurationNanoseconds
@@ -243,37 +317,18 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
-  func clearPresentation() {
+  func clearPresentation(notifyFinished: Bool = false) {
+    activeRequestID = UUID()
     presentationTask?.cancel()
     presentationTask = nil
     state = .idle
+    if notifyFinished { onPresentationFinished?() }
   }
 
   func clearSessionContext() {
-    turns.removeAll()
-  }
-
-  private func contextualInput(for message: String) -> String {
-    guard !turns.isEmpty else { return message }
-
-    let context = turns.map { turn in
-      "User: \(turn.user)\nAssistant: \(turn.assistant)"
-    }.joined(separator: "\n")
-
-    return """
-      Conversation so far:
-      \(context)
-
-      Current user message:
-      \(message)
-      """
-  }
-
-  private func remember(user: String, assistant: String) {
-    turns.append(Turn(user: user, assistant: assistant))
-    if turns.count > Self.maximumContextTurns {
-      turns.removeFirst(turns.count - Self.maximumContextTurns)
-    }
+    clearPresentation()
+    contextStore.clear()
+    lastContextSelection = nil
   }
 
   nonisolated private static func readableDisplayDuration(for text: String) -> UInt64 {
@@ -283,6 +338,7 @@ final class ConversationViewModel: ObservableObject {
   }
 
   private static func failureMessage(for error: Error) -> String {
+    if let local = error as? LocalModelFailure { return local.category.userMessage }
     if case OpenAIClientError.missingAPIKey = error {
       return "Add an AI API key in Settings to ask Cove questions."
     }
@@ -291,8 +347,7 @@ final class ConversationViewModel: ObservableObject {
       return "\(provider.displayName) isn’t available yet. Choose another provider in Settings."
     }
 
-    if let serviceError = error as? AIServiceError,
-       serviceError.provider == .coveLocal {
+    if let serviceError = error as? AIServiceError {
       return serviceError.localizedDescription
     }
 

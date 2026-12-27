@@ -6,19 +6,12 @@ import FoundationModels
 actor CoveLocalRuntime: LocalInferenceRuntime {
   static let shared = CoveLocalRuntime()
 
-  private let hardwareDetector: any HardwareCapabilityDetecting
-  private let modelSelector: LocalModelSelector
+  private var inferenceInProgress = false
 
-  #if canImport(FoundationModels)
   private var systemRuntime: (any AppleModelRunning)?
-  #endif
 
-  init(
-    hardwareDetector: any HardwareCapabilityDetecting = SystemHardwareCapabilityDetector(),
-    modelSelector: LocalModelSelector = LocalModelSelector()
-  ) {
-    self.hardwareDetector = hardwareDetector
-    self.modelSelector = modelSelector
+  init(systemRuntime: (any AppleModelRunning)? = nil) {
+    self.systemRuntime = systemRuntime
   }
 
   func availability() async -> LocalRuntimeAvailability {
@@ -26,17 +19,9 @@ actor CoveLocalRuntime: LocalInferenceRuntime {
       return .unavailable(.unsupportedOperatingSystem)
     }
 
-    let hardware = hardwareDetector.detect()
-    guard let profile = modelSelector.bestCompatibleProfile(
-      from: CoveLocalModelRegistry.profiles,
-      hardware: hardware,
-      osMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
-      runtimeIsAvailable: { $0 == .appleFoundationModels }
-    ) else {
-      return .unavailable(
-        hardware.architecture == .arm64 ? .noCompatibleModel : .unsupportedHardware
-      )
-    }
+    // Apple's own availability is authoritative. Metal visibility can be restricted
+    // independently of on-device model eligibility (including in test/sandbox hosts).
+    let profile = CoveLocalModelRegistry.appleSystemModel
 
     #if canImport(FoundationModels)
     switch await appleRuntime().availabilityReason() {
@@ -52,15 +37,21 @@ actor CoveLocalRuntime: LocalInferenceRuntime {
       return .unavailable(reason)
     }
     #else
-    return .unavailable(.unsupportedOperatingSystem)
+    return .unavailable(.frameworkUnavailable)
     #endif
   }
 
   func request(input: String) async throws -> String {
+    try beginInference(stage: .generation)
+    defer { inferenceInProgress = false }
     try await requireAvailability()
     #if canImport(FoundationModels)
     if #available(macOS 26.0, *) {
-      return try await appleRuntime().request(input: input)
+      do {
+        let output = try await appleRuntime().request(input: input)
+        try Task.checkCancellation()
+        return output
+      } catch { throw executionError(error, stage: .generation) }
     }
     #endif
     throw unavailableError(.unsupportedOperatingSystem)
@@ -70,36 +61,64 @@ actor CoveLocalRuntime: LocalInferenceRuntime {
     input: String,
     onPartialResponse: @escaping AIResponseUpdate
   ) async throws -> String {
+    try beginInference(stage: .streaming)
+    defer { inferenceInProgress = false }
     try await requireAvailability()
     #if canImport(FoundationModels)
     if #available(macOS 26.0, *) {
-      return try await appleRuntime().requestStreaming(
-        input: input,
-        onPartialResponse: onPartialResponse
-      )
+      do {
+        let output = try await appleRuntime().requestStreaming(input: input, onPartialResponse: onPartialResponse)
+        try Task.checkCancellation()
+        return output
+      } catch { throw executionError(error, stage: .streaming) }
     }
     #endif
     throw unavailableError(.unsupportedOperatingSystem)
   }
 
   func planActions(input: String) async throws -> LocalActionPlan {
+    try beginInference(stage: .planning)
+    defer { inferenceInProgress = false }
     try await requireAvailability()
     #if canImport(FoundationModels)
     if #available(macOS 26.0, *) {
-      return try await appleRuntime().planActions(input: input)
+      do {
+        let plan = try await appleRuntime().planActions(input: input)
+        try Task.checkCancellation()
+        return plan
+      } catch { throw executionError(error, stage: .planning) }
     }
     #endif
     throw unavailableError(.unsupportedOperatingSystem)
   }
 
+  // Fail fast on the same local inference resource; no queue or global scheduler.
+  // Keep ownership until the underlying operation actually returns, even on cancellation.
+  private func beginInference(stage: LocalModelStage) throws {
+    try Task.checkCancellation()
+    guard !inferenceInProgress else { throw LocalModelFailure(category: .sessionBusy, stage: stage) }
+    inferenceInProgress = true
+  }
+
+  private func executionError(_ error: Error, stage: LocalModelStage) -> Error {
+    let failure = LocalModelDiagnostics.classify(error, stage: stage)
+    if failure.category == .cancellation { return CancellationError() }
+    print(failure.logDescription)
+    if let service = error as? AIServiceError, service.kind != .emptyResponse { return service }
+    return failure
+  }
+
   private func requireAvailability() async throws {
-    if case .unavailable(let reason) = await availability() {
+    try Task.checkCancellation()
+    let status = await availability()
+    try Task.checkCancellation()
+    if case .unavailable(let reason) = status {
       throw unavailableError(reason)
     }
   }
 
-  private func unavailableError(_ reason: LocalRuntimeUnavailableReason) -> AIServiceError {
-    .provider(provider: .coveLocal, kind: .unavailable, message: reason.userMessage)
+  private func unavailableError(_ reason: LocalRuntimeUnavailableReason) -> LocalModelFailure {
+    LocalModelDiagnostics.availability(reason)
   }
 
   #if canImport(FoundationModels)
@@ -113,8 +132,7 @@ actor CoveLocalRuntime: LocalInferenceRuntime {
   #endif
 }
 
-#if canImport(FoundationModels)
-private protocol AppleModelRunning: Sendable {
+protocol AppleModelRunning: Sendable {
   func availabilityReason() async -> LocalRuntimeUnavailableReason?
   func request(input: String) async throws -> String
   func requestStreaming(
@@ -124,6 +142,7 @@ private protocol AppleModelRunning: Sendable {
   func planActions(input: String) async throws -> LocalActionPlan
 }
 
+#if canImport(FoundationModels)
 @available(macOS 26.0, *)
 private actor AppleSystemModelRuntime: AppleModelRunning {
   private let model = SystemLanguageModel.default
@@ -132,7 +151,6 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
       model: model,
       instructions: AIRequestStyle.coveLocalInstructions
     )
-    session.prewarm()
     return session
   }
 
@@ -153,14 +171,16 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
 
   func request(input: String) async throws -> String {
     do {
+      try Task.checkCancellation()
       let session = makeSession()
       let response = try await session.respond(
         to: input,
         options: GenerationOptions(maximumResponseTokens: 512)
       )
+      try Task.checkCancellation()
       return try validated(response.content)
     } catch {
-      throw mappedError(error)
+      throw mappedError(error, stage: .generation)
     }
   }
 
@@ -169,6 +189,7 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
     onPartialResponse: @escaping AIResponseUpdate
   ) async throws -> String {
     do {
+      try Task.checkCancellation()
       let session = makeSession()
       let stream = session.streamResponse(
         to: input,
@@ -176,19 +197,22 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
       )
       var output = ""
       for try await snapshot in stream {
+        try Task.checkCancellation()
         output = snapshot.content
         let partial = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !partial.isEmpty else { continue }
         await onPartialResponse(partial)
       }
+      try Task.checkCancellation()
       return try validated(output)
     } catch {
-      throw mappedError(error)
+      throw mappedError(error, stage: .streaming)
     }
   }
 
   func planActions(input: String) async throws -> LocalActionPlan {
     do {
+      try Task.checkCancellation()
       let planningSession = LanguageModelSession(
         model: model,
         instructions: """
@@ -206,12 +230,12 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
           do not report success.
           """
       )
-      planningSession.prewarm()
       let response = try await planningSession.respond(
         to: input,
         generating: GeneratedLocalActionPlan.self,
         options: GenerationOptions(maximumResponseTokens: 512)
       )
+      try Task.checkCancellation()
       guard response.content.isActionRequest,
             !response.content.actions.isEmpty else {
         return .conversation
@@ -225,7 +249,7 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
       }
       return .actions(response.content.actions.map(\.structuredRequest))
     } catch {
-      throw mappedError(error)
+      throw mappedError(error, stage: .planning)
     }
   }
 
@@ -237,34 +261,13 @@ private actor AppleSystemModelRuntime: AppleModelRunning {
     return trimmed
   }
 
-  private func mappedError(_ error: Error) -> AIServiceError {
-    if let serviceError = error as? AIServiceError { return serviceError }
-    if let generationError = error as? LanguageModelSession.GenerationError {
-      switch generationError {
-      case .assetsUnavailable:
-        return .provider(
-          provider: .coveLocal,
-          kind: .unavailable,
-          message: LocalRuntimeUnavailableReason.modelNotReady.userMessage
-        )
-      case .exceededContextWindowSize:
-        return .provider(
-          provider: .coveLocal,
-          kind: .requestFailed,
-          message: "This request is too long for Cove Local's current context window."
-        )
-      case .guardrailViolation, .refusal:
-        return .provider(
-          provider: .coveLocal,
-          kind: .requestFailed,
-          message: "Cove Local can't help with that request."
-        )
-      default:
-        break
-      }
-    }
-    return .provider(provider: .coveLocal, kind: .requestFailed)
+  private func mappedError(_ error: Error, stage: LocalModelStage) -> Error {
+    let failure = LocalModelDiagnostics.classify(error, stage: stage)
+    if failure.category == .cancellation { return CancellationError() }
+    if let service = error as? AIServiceError, service.kind != .emptyResponse { return service }
+    return failure
   }
+
 }
 
 @available(macOS 26.0, *)

@@ -15,6 +15,7 @@ final class PromptSubmissionCoordinator {
   private let liveInformationFollowUpResolver: LiveInformationFollowUpResolver
   private let isCoveLocalSelected: IsCoveLocalSelected
   private let diagnosticsLog: (String) -> Void
+  private let now: () -> Date
   private var submittedRequests: [UUID: CoveIntent] = [:]
   private var planningTask: Task<Void, Never>?
   private var pendingClarification: ActionClarification?
@@ -31,10 +32,12 @@ final class PromptSubmissionCoordinator {
     localActionConverter: StructuredLocalActionConverter = StructuredLocalActionConverter(),
     liveInformationFollowUpResolver: LiveInformationFollowUpResolver = LiveInformationFollowUpResolver(),
     diagnosticsLog: @escaping (String) -> Void = { print($0) },
+    now: @escaping () -> Date = Date.init,
     isCoveLocalSelected: @escaping IsCoveLocalSelected = {
       SettingsStore.shared.aiProvider == .coveLocal
     }
   ) {
+    self.now = now
     self.validateTarget = validateTarget
     self.intentRouter = intentRouter
     self.conversationViewModel = conversationViewModel
@@ -161,12 +164,16 @@ final class PromptSubmissionCoordinator {
   }
 
   private func planLocalRequest(_ input: String) {
+    let settings = conversationViewModel.captureLocalSettings()
+    let deadline = now().addingTimeInterval(45)
     conversationViewModel.beginThinking()
     planningTask = Task { @MainActor [weak self] in
       guard let self else { return }
       let planningStartedAt = DispatchTime.now().uptimeNanoseconds
       do {
-        let plan = try await localActionPlanner.plan(input: input)
+        let plan = try await ModelRequestDeadline.run(deadline: deadline, provider: .coveLocal, now: now) {
+          try await self.localActionPlanner.plan(input: input)
+        }
         let planningElapsed = DispatchTime.now().uptimeNanoseconds - planningStartedAt
         let planningMilliseconds = Double(planningElapsed) / 1_000_000
         diagnosticsLog(String(
@@ -178,11 +185,11 @@ final class PromptSubmissionCoordinator {
         switch plan {
         case .conversation:
           guard !Task.isCancelled else { return }
-          conversationViewModel.sendMessage(input)
+          conversationViewModel.sendMessage(input, settingsSnapshot: settings, deadline: deadline)
         case .actions(let requests):
           guard intentRouter.permitsActionPlanning(input) else {
             guard !Task.isCancelled else { return }
-            conversationViewModel.sendMessage(input)
+            conversationViewModel.sendMessage(input, settingsSnapshot: settings, deadline: deadline)
             return
           }
           let actionPlan = try localActionConverter.actionPlan(from: requests)
@@ -193,13 +200,16 @@ final class PromptSubmissionCoordinator {
             return
           }
           guard !tasks.isEmpty else {
-            conversationViewModel.sendMessage(input)
+            conversationViewModel.sendMessage(input, settingsSnapshot: settings, deadline: deadline)
             return
           }
           conversationViewModel.clearPresentation()
           onLocalActionPresentationStarted?()
           taskPresentationViewModel.present(actionPlan)
         }
+      } catch is CancellationError {
+        guard !Task.isCancelled else { return }
+        conversationViewModel.clearPresentation(notifyFinished: true)
       } catch let error as StructuredLocalActionError {
         guard !Task.isCancelled else { return }
         conversationViewModel.clearPresentation()
@@ -209,7 +219,13 @@ final class PromptSubmissionCoordinator {
         )
       } catch {
         guard !Task.isCancelled else { return }
-        conversationViewModel.presentFailure(error)
+        if (error as? AIServiceError)?.kind == .cancellation
+          || (error as? LocalModelFailure)?.category == .cancellation
+          || (error as? URLError)?.code == .cancelled {
+          conversationViewModel.clearPresentation(notifyFinished: true)
+        } else {
+          conversationViewModel.presentFailure(error)
+        }
       }
       planningTask = nil
     }
