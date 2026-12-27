@@ -6,7 +6,11 @@ struct HoverPromptView: View {
   let onDismiss: () -> Void
   let onEditingChanged: (Bool) -> Void
 
+  let maximumEditorHeight: CGFloat
+  let onHeightChanged: (CGFloat) -> Void
+
   @State private var prompt = ""
+  @State private var editorHeight = NativePromptTextView.controlHeight
   var body: some View {
     HStack(spacing: 10) {
       Image(systemName: "circle.fill")
@@ -18,9 +22,16 @@ struct HoverPromptView: View {
         text: $prompt,
         onSubmit: submitPrompt,
         onDismiss: onDismiss,
-        onEditingChanged: onEditingChanged
+        onEditingChanged: onEditingChanged,
+        maximumHeight: maximumEditorHeight,
+        onHeightChanged: { height in
+          editorHeight = height
+          onHeightChanged(height)
+        }
       )
+      .frame(height: editorHeight)
     }
+    .padding(.vertical, 12)
     .padding(.leading, 16)
     .padding(.trailing, 52)
     .frame(maxWidth: .infinity, minHeight: 44)
@@ -51,6 +62,8 @@ struct NativePromptEditor: NSViewRepresentable {
   let onSubmit: () -> Void
   let onDismiss: () -> Void
   let onEditingChanged: (Bool) -> Void
+  let maximumHeight: CGFloat
+  let onHeightChanged: (CGFloat) -> Void
 
   func makeCoordinator() -> Coordinator {
     Coordinator(
@@ -62,6 +75,10 @@ struct NativePromptEditor: NSViewRepresentable {
   }
 
   func makeNSView(context: Context) -> NSScrollView {
+    makeScrollView(coordinator: context.coordinator)
+  }
+
+  func makeScrollView(coordinator: Coordinator) -> NativePromptScrollView {
     let textView = NativePromptTextView(
       frame: NSRect(
         x: 0,
@@ -70,7 +87,7 @@ struct NativePromptEditor: NSViewRepresentable {
         height: NativePromptTextView.controlHeight
       )
     )
-    textView.delegate = context.coordinator
+    textView.delegate = coordinator
     textView.onSubmit = onSubmit
     textView.onDismiss = onDismiss
     textView.string = text
@@ -89,23 +106,25 @@ struct NativePromptEditor: NSViewRepresentable {
     textView.isAutomaticSpellingCorrectionEnabled = true
     textView.textContainerInset = .zero
     textView.textContainer?.lineFragmentPadding = 0
-    textView.isVerticallyResizable = false
-    textView.isHorizontallyResizable = true
-    textView.autoresizingMask = [.height]
-    textView.textContainer?.widthTracksTextView = false
-    textView.textContainer?.containerSize = NSSize(
-      width: CGFloat.greatestFiniteMagnitude,
-      height: CGFloat.greatestFiniteMagnitude
-    )
+    textView.isVerticallyResizable = true
+    textView.isHorizontallyResizable = false
+    textView.minSize = NSSize(width: 0, height: NativePromptTextView.controlHeight)
+    textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    textView.autoresizingMask = [.width]
+    textView.textContainer?.widthTracksTextView = true
+    textView.textContainer?.containerSize = NSSize(width: 320, height: CGFloat.greatestFiniteMagnitude)
     textView.setAccessibilityLabel("Ask Cove anything")
 
     let scrollView = NativePromptScrollView()
+    scrollView.maximumEditorHeight = maximumHeight
+    scrollView.onHeightChanged = onHeightChanged
+    scrollView.scrollerStyle = .overlay
     scrollView.drawsBackground = false
     scrollView.borderType = .noBorder
     scrollView.contentInsets = NSEdgeInsets()
     scrollView.scrollerInsets = NSEdgeInsets()
     scrollView.hasHorizontalScroller = false
-    scrollView.hasVerticalScroller = false
+    scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
     scrollView.documentView = textView
     scrollView.setContentHuggingPriority(.required, for: .vertical)
@@ -115,26 +134,36 @@ struct NativePromptEditor: NSViewRepresentable {
   }
 
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
-    context.coordinator.onSubmit = onSubmit
-    context.coordinator.onDismiss = onDismiss
-    context.coordinator.onEditingChanged = onEditingChanged
+    updateScrollView(scrollView, coordinator: context.coordinator)
+  }
+
+  func updateScrollView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+    coordinator.onSubmit = onSubmit
+    coordinator.onDismiss = onDismiss
+    coordinator.onEditingChanged = onEditingChanged
 
     guard let textView = scrollView.documentView as? NativePromptTextView else { return }
     textView.onSubmit = onSubmit
     textView.onDismiss = onDismiss
-    guard textView.string != text else { return }
+    if let promptScroll = scrollView as? NativePromptScrollView {
+      promptScroll.maximumEditorHeight = maximumHeight
+      promptScroll.onHeightChanged = onHeightChanged
+    }
+    guard textView.string != text, !textView.hasMarkedText() else { return }
 
     let selection = textView.selectedRange()
     textView.string = text
     textView.setSelectedRange(
       NSRange(
         location: min(selection.location, text.utf16.count),
-        length: 0
+        length: min(selection.length, text.utf16.count - min(selection.location, text.utf16.count))
       )
     )
+    (scrollView as? NativePromptScrollView)?.refreshDocument(revealSelection: true)
   }
 
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+    (scrollView as? NativePromptScrollView)?.onHeightChanged = nil
     coordinator.onEditingChanged(false)
     (scrollView.documentView as? NativePromptTextView)?.delegate = nil
   }
@@ -168,12 +197,13 @@ struct NativePromptEditor: NSViewRepresentable {
     func textDidChange(_ notification: Notification) {
       guard let textView = notification.object as? NSTextView else { return }
       text = textView.string
+      (textView.enclosingScrollView as? NativePromptScrollView)?.refreshDocument(revealSelection: true)
     }
   }
 }
 
 final class NativePromptTextView: NSTextView {
-  static let controlHeight: CGFloat = 19
+  static let controlHeight = PromptDraftSizing.minimumEditorHeight
 
   var onSubmit: (() -> Void)?
   var onDismiss: (() -> Void)?
@@ -181,6 +211,8 @@ final class NativePromptTextView: NSTextView {
   override var acceptsFirstResponder: Bool { true }
 
   override func keyDown(with event: NSEvent) {
+    // Let the input method commit/cancel its marked text before submit/dismiss.
+    if hasMarkedText() { super.keyDown(with: event); return }
     let isReturn = event.keyCode == 36 || event.keyCode == 76
     if isReturn && !event.modifierFlags.contains(.shift) {
       onSubmit?()
@@ -211,36 +243,76 @@ final class NativePromptTextView: NSTextView {
 }
 
 final class NativePromptScrollView: NSScrollView {
+  var maximumEditorHeight: CGFloat = PromptDraftSizing.nominalMaximumPanelHeight {
+    didSet { if maximumEditorHeight != oldValue { needsLayout = true } }
+  }
+  var onHeightChanged: ((CGFloat) -> Void)?
+  private(set) var visibleEditorHeight = NativePromptTextView.controlHeight
+  private var reportedHeight = NativePromptTextView.controlHeight
+  private var heightNotificationPending = false
+  private var refreshingDocument = false
+  private var previousViewportSize = NSSize.zero
+
   override var intrinsicContentSize: NSSize {
-    NSSize(
-      width: NSView.noIntrinsicMetric,
-      height: NativePromptTextView.controlHeight
-    )
+    NSSize(width: NSView.noIntrinsicMetric, height: visibleEditorHeight)
   }
 
   func focusEditor() {
-    guard
-      let textView = documentView as? NativePromptTextView,
-      let window
-    else { return }
+    guard let textView = documentView as? NativePromptTextView, let window else { return }
     window.makeFirstResponder(textView)
   }
 
   override func layout() {
     super.layout()
-    guard let textView = documentView as? NativePromptTextView else { return }
+    refreshDocument()
+  }
 
-    var textFrame = textView.frame
-    textFrame.size.height = contentSize.height
-    textFrame.size.width = max(textFrame.width, contentSize.width)
-    if textView.frame != textFrame {
-      textView.frame = textFrame
+  /// Reflow the existing TextKit document. Never replace its string, selection or responder.
+  func refreshDocument(revealSelection: Bool = false) {
+    guard !refreshingDocument, let textView = documentView as? NativePromptTextView,
+          let container = textView.textContainer, let manager = textView.layoutManager,
+          contentSize.width > 0 else { return }
+    refreshingDocument = true
+    defer { refreshingDocument = false }
+    let viewport = contentSize
+    let resized = previousViewportSize != viewport
+    previousViewportSize = viewport
+    textView.setFrameSize(NSSize(width: viewport.width, height: max(textView.frame.height, viewport.height)))
+    container.containerSize = NSSize(width: viewport.width, height: .greatestFiniteMagnitude)
+    manager.ensureLayout(for: container)
+    var contentHeight = manager.usedRect(for: container).maxY
+    if manager.extraLineFragmentTextContainer === container {
+      contentHeight = max(contentHeight, manager.extraLineFragmentRect.maxY)
+    }
+    contentHeight = max(NativePromptTextView.controlHeight, ceil(contentHeight + textView.textContainerInset.height * 2))
+    let limit = maximumEditorHeight.isFinite ? max(NativePromptTextView.controlHeight, maximumEditorHeight) : NativePromptTextView.controlHeight
+    let visibleHeight = min(contentHeight, limit)
+    textView.setFrameSize(NSSize(width: viewport.width, height: max(contentHeight, viewport.height)))
+    if visibleEditorHeight != visibleHeight {
+      visibleEditorHeight = visibleHeight
+      invalidateIntrinsicContentSize()
+    }
+    // Defer SwiftUI/AppDelegate state changes until after this layout/update transaction.
+    if reportedHeight != visibleEditorHeight, !heightNotificationPending {
+      heightNotificationPending = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        heightNotificationPending = false
+        guard reportedHeight != visibleEditorHeight else { return }
+        reportedHeight = visibleEditorHeight
+        onHeightChanged?(visibleEditorHeight)
+      }
+    }
+    if revealSelection || (resized && window?.firstResponder === textView) {
+      textView.scrollRangeToVisible(textView.selectedRange())
     }
   }
 }
 
 struct HoverPromptModeView: View {
   @ObservedObject var viewModel: CoveViewModel
+  @ObservedObject var draftLayout: PromptDraftLayout
+  let onHeightChanged: (CGFloat) -> Void
 
   let onSubmit: (String) -> Void
   let onDismiss: () -> Void
@@ -252,7 +324,9 @@ struct HoverPromptModeView: View {
         HoverPromptView(
           onSubmit: onSubmit,
           onDismiss: onDismiss,
-          onEditingChanged: onEditingChanged
+          onEditingChanged: onEditingChanged,
+          maximumEditorHeight: draftLayout.maximumEditorHeight,
+          onHeightChanged: onHeightChanged
         )
         .padding(.horizontal, 10)
         .transition(

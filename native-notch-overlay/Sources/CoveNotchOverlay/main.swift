@@ -123,9 +123,17 @@ final class CapsuleView: NSView {
   var onConversationPresentationStarted: (() -> Void)?
   var onConversationPresentationFinished: (() -> Void)?
   var onTextEditingChanged: ((Bool) -> Void)?
+  var onDraftHeightChanged: ((CGFloat) -> Void)?
   var onProcessingChanged: ((Bool) -> Void)?
   var onProcessingToneChanged: ((ThinkingBorderTone?) -> Void)?
   var onConfirmationInteractionChanged: ((Bool) -> Void)?
+
+  private let promptDraftLayout = PromptDraftLayout()
+
+  func setMaximumDraftEditorHeight(_ height: CGFloat) {
+    guard promptDraftLayout.maximumEditorHeight != height else { return }
+    promptDraftLayout.maximumEditorHeight = height
+  }
 
   private let visualEffectView = NSVisualEffectView()
   private let tintView = NSView()
@@ -208,6 +216,8 @@ final class CapsuleView: NSView {
     hoverPromptHostingView.rootView = AnyView(
       HoverPromptModeView(
         viewModel: CoveViewModel.shared,
+        draftLayout: promptDraftLayout,
+        onHeightChanged: { [weak self] height in self?.onDraftHeightChanged?(height) },
         onSubmit: { [weak self] text in
           self?.submit(text)
         },
@@ -548,6 +558,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var isAwaitingPromptFocus = false
   private var isProcessing = false
   private var isTextModeActive = false
+  private var isDraftComposerActive = false
+  private var draftEditorHeight = NativePromptTextView.controlHeight
   private var isPromptInteractionRequested = false
   private var isConfirmationInteractionRequested = false
   private var suppressesHoverUntilExit = false
@@ -699,6 +711,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       setTextModeActive(true)
       setOverlayState(.expanded)
     }
+    capsuleView.onDraftHeightChanged = { [weak self] height in
+      self?.updateDraftEditorHeight(height)
+    }
     capsuleView.onTextEditingChanged = { [weak self] isEditing in
       guard let self else { return }
       isEditingText = isEditing
@@ -773,14 +788,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.panel = panel
     self.capsuleView = capsuleView
     self.processingBorderView = processingBorderView
+    updateDraftLimit(metrics: metrics)
     springFrame = SpringFrame(frame)
 
     Task { @MainActor [weak self] in
       self?.promptInteractionCancellable = CoveViewModel.shared.$currentMode
-        .map { $0 == .hoverPrompt || $0 == .response }
         .removeDuplicates()
-        .sink { [weak self] isPromptActive in
-          self?.setPromptInteractionEnabled(isPromptActive)
+        .sink { [weak self] mode in
+          self?.setDraftComposerActive(mode == .hoverPrompt)
+          self?.setPromptInteractionEnabled(mode == .hoverPrompt || mode == .response)
         }
     }
 
@@ -859,9 +875,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           : expandedPanelWidth,
         height: isConfirmationInteractionRequested
           ? confirmationPanelHeight
-          : (isTextModeActive ? textModePanelHeight : expandedPanelHeight)
+          : (isDraftComposerActive
+            ? draftSizing(metrics: metrics).panelHeight(for: draftEditorHeight)
+            : (isTextModeActive ? textModePanelHeight : expandedPanelHeight))
       )
     }
+  }
+
+  private func draftSizing(metrics: NotchMetrics) -> PromptDraftSizing {
+    PromptDraftSizing(basePanelHeight: expandedPanelHeight,
+      topEdge: metrics.topSafeBottomY + notchAttachOverlap, visibleFrame: metrics.visibleFrame)
+  }
+
+  private func updateDraftLimit(metrics: NotchMetrics) {
+    let maximum = draftSizing(metrics: metrics).maximumEditorHeight
+    capsuleView?.setMaximumDraftEditorHeight(maximum)
+    draftEditorHeight = min(draftEditorHeight, maximum)
+  }
+
+  private func setDraftComposerActive(_ active: Bool) {
+    guard active != isDraftComposerActive else { return }
+    isDraftComposerActive = active
+    if !active { draftEditorHeight = NativePromptTextView.controlHeight }
+    guard let screen = primaryScreen() else { return }
+    let metrics = notchMetrics(for: screen)
+    updateDraftLimit(metrics: metrics)
+    if overlayState == .expanded { animatePanel(to: panelFrame(for: .expanded, metrics: metrics)) }
+  }
+
+  private func updateDraftEditorHeight(_ height: CGFloat) {
+    guard isDraftComposerActive, height.isFinite, let screen = primaryScreen() else { return }
+    let metrics = notchMetrics(for: screen)
+    updateDraftLimit(metrics: metrics)
+    let bounded = min(draftSizing(metrics: metrics).maximumEditorHeight,
+                      max(NativePromptTextView.controlHeight, height))
+    guard bounded != draftEditorHeight else { return }
+    draftEditorHeight = bounded
+    if overlayState == .expanded { animatePanel(to: panelFrame(for: .expanded, metrics: metrics)) }
   }
 
   private func panelFrame(for state: OverlayState, metrics: NotchMetrics) -> NSRect {
@@ -1131,6 +1181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let metrics = notchMetrics(for: screen)
     logNotchMetrics(metrics)
+    updateDraftLimit(metrics: metrics)
     let frame = panelFrame(for: overlayState, metrics: metrics)
 
     panel.setFrame(frame, display: true, animate: false)
