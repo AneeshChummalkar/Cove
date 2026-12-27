@@ -2,10 +2,14 @@ import Foundation
 
 @MainActor
 final class TaskPresentationViewModel: ObservableObject {
-  @Published private(set) var state: TaskPresentationState = .idle
+  @Published private(set) var state: TaskPresentationState = .idle {
+    didSet { publishReplyIfNeeded() }
+  }
   @Published private(set) var activityKind: TaskActivityKind?
 
   var onPresentationFinished: (() -> Void)?
+  var onReplyEvent: ((ReplyEvent) -> Void)?
+  private var replyOwnerID = UUID()
 
   private let executor: TaskExecutor
   private let safetyPolicy: ActionSafetyPolicy
@@ -69,11 +73,14 @@ final class TaskPresentationViewModel: ObservableObject {
     presentationTask?.cancel()
     _ = confirmationController.cancel()
     currentStep = nil
+    replyOwnerID = plan.id
+    onReplyEvent?(.begin(replyOwnerID))
     presentNextTask()
   }
 
   /// Cancels only work that has not already been dispatched to macOS.
   func cancelExecution() {
+    onReplyEvent?(.cancel(replyOwnerID))
     presentationTask?.cancel()
     _ = confirmationController.cancel()
     planExecution.cancel()
@@ -102,6 +109,8 @@ final class TaskPresentationViewModel: ObservableObject {
   }
 
   func presentSafetyRejection(_ message: String) {
+    replyOwnerID = UUID()
+    onReplyEvent?(.begin(replyOwnerID))
     presentationTask?.cancel()
     _ = confirmationController.cancel()
     planExecution.cancel()
@@ -224,6 +233,19 @@ final class TaskPresentationViewModel: ObservableObject {
     activityKind = nil
     presentationTask = nil
     onPresentationFinished?()
+  }
+
+  private func publishReplyIfNeeded() {
+    let message: String
+    let failure: Bool
+    switch state {
+    case .success(let text): message = text; failure = false
+    case .failure(let text): message = text; failure = true
+    default: return // Progress and permission/confirmation controls stay in the notch.
+    }
+    onReplyEvent?(.update(owner: replyOwnerID,
+      entry: ReplyEntry(id: planExecution.outcomes.last?.stepID ?? currentStep?.id ?? replyOwnerID, text: message,
+                        isFailure: failure, isComplete: true)))
   }
 
   private static func activityKind(for task: TaskType) -> TaskActivityKind {

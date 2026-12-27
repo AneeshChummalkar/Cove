@@ -16,7 +16,7 @@ struct TaskPresentationView: View {
               .accessibilityHidden(true)
           }
 
-          Text(content.message)
+          Text(notchMessage)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white)
             .lineLimit(1)
@@ -32,6 +32,14 @@ struct TaskPresentationView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .animation(.easeInOut(duration: 0.2), value: viewModel.state)
+  }
+
+  private var notchMessage: String {
+    switch viewModel.state {
+    case .success: return "Result on screen"
+    case .failure: return "Request failed — see reply"
+    default: return viewModel.state.content?.message ?? ""
+    }
   }
 
   private func confirmationView(_ request: ConfirmationRequest) -> some View {

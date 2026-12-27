@@ -13,11 +13,6 @@ struct HoverPromptView: View {
   @State private var editorHeight = NativePromptTextView.controlHeight
   var body: some View {
     HStack(spacing: 10) {
-      Image(systemName: "circle.fill")
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(.white.opacity(0.86))
-        .accessibilityHidden(true)
-
       NativePromptEditor(
         text: $prompt,
         onSubmit: submitPrompt,
@@ -32,7 +27,7 @@ struct HoverPromptView: View {
       .frame(height: editorHeight)
     }
     .padding(.vertical, 12)
-    .padding(.leading, 16)
+    .padding(.leading, 18)
     .padding(.trailing, 52)
     .frame(maxWidth: .infinity, minHeight: 44)
     .background(
@@ -113,7 +108,7 @@ struct NativePromptEditor: NSViewRepresentable {
     textView.autoresizingMask = [.width]
     textView.textContainer?.widthTracksTextView = true
     textView.textContainer?.containerSize = NSSize(width: 320, height: CGFloat.greatestFiniteMagnitude)
-    textView.setAccessibilityLabel("Ask Cove anything")
+    textView.setAccessibilityLabel("Control computer")
 
     let scrollView = NativePromptScrollView()
     scrollView.maximumEditorHeight = maximumHeight
@@ -149,10 +144,12 @@ struct NativePromptEditor: NSViewRepresentable {
       promptScroll.maximumEditorHeight = maximumHeight
       promptScroll.onHeightChanged = onHeightChanged
     }
+    textView.refreshPlaceholder()
     guard textView.string != text, !textView.hasMarkedText() else { return }
 
     let selection = textView.selectedRange()
     textView.string = text
+    textView.refreshPlaceholder(reset: true)
     textView.setSelectedRange(
       NSRange(
         location: min(selection.location, text.utf16.count),
@@ -165,6 +162,7 @@ struct NativePromptEditor: NSViewRepresentable {
   static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
     (scrollView as? NativePromptScrollView)?.onHeightChanged = nil
     coordinator.onEditingChanged(false)
+    (scrollView.documentView as? NativePromptTextView)?.stopPlaceholder()
     (scrollView.documentView as? NativePromptTextView)?.delegate = nil
   }
 
@@ -208,7 +206,51 @@ final class NativePromptTextView: NSTextView {
   var onSubmit: (() -> Void)?
   var onDismiss: (() -> Void)?
 
+  let placeholderAnimator = PromptPlaceholderAnimator()
+  private var editorFocused = false
+
   override var acceptsFirstResponder: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    refreshPlaceholder(reset: true)
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    refreshPlaceholder(reset: true)
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    refreshPlaceholder(reset: true)
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let accepted = super.becomeFirstResponder()
+    if accepted { editorFocused = true; refreshPlaceholder(reset: true) }
+    return accepted
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let accepted = super.resignFirstResponder()
+    if accepted { editorFocused = false; refreshPlaceholder(reset: true) }
+    return accepted
+  }
+
+  override func didChangeText() {
+    super.didChangeText()
+    refreshPlaceholder(reset: true)
+  }
+
+  func refreshPlaceholder(reset: Bool = false) {
+    placeholderAnimator.onChange = { [weak self] _ in self?.needsDisplay = true }
+    placeholderAnimator.setEligible(window != nil && !isHiddenOrHasHiddenAncestor
+      && !editorFocused && string.isEmpty && !hasMarkedText(), reset: reset)
+    needsDisplay = true
+  }
+
+  func stopPlaceholder() { placeholderAnimator.setEligible(false, reset: true) }
 
   override func keyDown(with event: NSEvent) {
     // Let the input method commit/cancel its marked text before submit/dismiss.
@@ -229,9 +271,9 @@ final class NativePromptTextView: NSTextView {
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
-    guard string.isEmpty else { return }
+    guard string.isEmpty, !hasMarkedText() else { return }
 
-    let placeholder = "Ask Cove anything..." as NSString
+    let placeholder = placeholderAnimator.text as NSString
     placeholder.draw(
       at: NSPoint(x: textContainerInset.width, y: textContainerInset.height),
       withAttributes: [
@@ -310,6 +352,7 @@ final class NativePromptScrollView: NSScrollView {
 }
 
 struct HoverPromptModeView: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject var viewModel: CoveViewModel
   @ObservedObject var draftLayout: PromptDraftLayout
   let onHeightChanged: (CGFloat) -> Void
@@ -331,14 +374,14 @@ struct HoverPromptModeView: View {
         .padding(.horizontal, 10)
         .transition(
           .asymmetric(
-            insertion: .scale(scale: 0.94).combined(with: .opacity),
-            removal: .scale(scale: 0.98).combined(with: .opacity)
+            insertion: reduceMotion ? .opacity : .scale(scale: 0.94).combined(with: .opacity),
+            removal: reduceMotion ? .opacity : .scale(scale: 0.98).combined(with: .opacity)
           )
         )
       }
     }
     .animation(
-      .spring(response: 0.32, dampingFraction: 0.82),
+      reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82),
       value: viewModel.currentMode
     )
   }

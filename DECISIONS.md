@@ -18,13 +18,13 @@ Updated 27 December 2026. Source: the supplied COVE 1.0 Task 02 plan; original a
 
 | Family | Required observable outcome | Evidence boundary |
 | --- | --- | --- |
-| Notch interaction | Dynamic notch interaction and a translucent floating prompt | Independently engineered; exact Skydive geometry is unmeasured |
+| Notch interaction | Composer-only notch with a translucent floating prompt | Current interim increments retain task/progress/confirmation controls; moving those is unfinished work. Exact Skydive geometry is unmeasured |
 | Identity/lighting | Completely remove four-colour orbital lighting and the COVE logo from the prompt capsule | Legacy baseline still has these; no removal in Task 02 |
 | Prompt controls | Fixed right-side microphone icon | Voice functionality is a separate future implementation |
 | Placeholder | Four-second rotating placeholder cycle, letter-by-letter typing and reverse deletion | Four seconds is founder-specified, not a measured reference timing; per-letter cadence remains unspecified |
 | Draft/interactions | Dynamic prompt expansion and scrollable translucent interaction surfaces | Recovered bounded multiline draft is partial foundation, not full parity |
-| Contextual conversation | Responses over the desktop; no separate suspended Chat panel | COVE Chat belongs in the contextual surfaces, not a detached panel |
-| Menu bar | Screen-monitoring indicator; COVE logo retained as the main management entry | Indicator must truthfully reflect monitoring; permission/control design still needs implementation |
+| Contextual conversation | Actual replies outside the notch in a readable native surface over the desktop | The current request explicitly calls for a separate reply-only surface, not a second composer or independent chat session; multi-task lifecycle remains future work |
+| Menu bar | C logo for Settings/manage/other options and truthful monitoring indication; replace the notch Settings control with mic | Menu-bar migration and mic/voice/listening remain sequential work, not implemented by stage 2 |
 | Background assistance | Dot-style assistance and task management | Observable outcome requirement, not access to proprietary internals or a current daemon |
 | Settings | Separate native Settings window | Existing native window is baseline; future changes need scoped acceptance |
 | Intelligence | Advanced reasoning and contextual intelligence | No quality/parity benchmark supplied; founder reports current quality unsatisfactory |
@@ -48,3 +48,9 @@ These requirements pursue independently engineered observable Skydive parity. No
 | Earlier README/vision statements that prototypes imply voice, memory, agents or Windows already work | Replaced by explicit source/evidence/requirement separation |
 
 The original local privacy, explicit cloud consent, separate Settings and evidence-based execution decisions are retained. Older phase reports and founder results remain historical evidence; do not rewrite them as new independent verification.
+
+## Requested sequence clarification — outside-reply increment
+
+The broader request includes composer-only notch, separate on-screen replies, accepting new prompts while tasks run with multiple independent task lifecycles, microphone/voice/listening, intelligence and explicit privacy-aware screen monitoring, plus Settings/manage options in a menu-bar C logo. Stage 2 finishes the bounded outside-reply increment first. The single-owner submission coordinator and replacement of old output on a new submission are interim limitations, not the requested multitask behavior. Progress/confirmation and Settings still in the notch are also transitional, not the final composer-only experience. Remaining features proceed as sequential tested increments after this report under existing safety boundaries; no screen capture, credential/model changes or permission changes are authorized here.
+
+The earlier “no separate suspended Chat panel” wording did not describe this explicit separate native reply-only requirement. This clarification records the requested output surface without claiming proprietary parity, release readiness or implemented concurrency.

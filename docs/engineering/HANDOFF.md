@@ -1,5 +1,9 @@
 # Codex–Copilot handoff
 
+Current local checkpoint is `f854c1d3abdd5781b1868234578bc602a5e6ba94`; stage 1 source/tests and docs are working changes. The Task 02 pre-commit/staging descriptions below are historical point-in-time records, not the live index or a claim that the documentation commit is still missing. Consult PROJECT_STATE.md and actual Git state. The broader requested sequence includes outside-notch replies, intelligence/execution reliability and privacy-aware monitoring; stage 1 only was the implementation run's orchestration scope, not a user revocation or a requirement to re-approve later bounded local stages. Each stage remains separately verified. No parity, release acceptance or remote-publication claim follows.
+
+## Historical Task 02 handoff record
+
 Recorded 27 December 2026. This repository record is sufficient to resume approved work without private chat history. It is not an autonomous background agent or persistent memory inside Cove.
 
 ## Read in order
@@ -82,3 +86,15 @@ Review checks: all 15 files' Markdown link targets, code fences and trailing whi
 ## Local staging preparation snapshot — 27 December 2026
 
 This record precedes the staging operation. The current run permits staging only the 15 documentation candidates listed in HANDOFF.md (repository path: docs/engineering/HANDOFF.md). Earlier empty-index/no-stage statements describe earlier review snapshots, not a permanent boundary or the live index. Check `git status` and `git diff --cached --name-only` for actual current membership. Staging does not create a commit SHA or prove publication: HEAD at preparation is `1d40197585a47d6d8abbd09c69e7b06ed82e08dc`; no third documentation commit or verified remote publication exists at this snapshot. No commit, push or network operation is authorized in this run. The final report must state the actual staging/check outcome; this pre-operation text does not predict success.
+
+## Live smoke preparation outcome — 27 December 2026
+
+Read-only process inspection identified PID 8711, parent PID 1, started 27 December 2026 at 18:50:04, running `/Users/aneeshchummalkar/Developer/Cove/native-notch-overlay/.build/out/Products/Debug/CoveNotchOverlay`, matching the prior test launch. No duplicate COVE process was found. The UI tool could not attach to the unbundled executable, so no empty draft/idle task state could be confirmed; the process's sleeping state is not sufficient evidence. Under the conditional safety boundary, no termination or replacement launch occurred. The prior instance was left running; a smoke test of the newly built stage 1 UI remains blocked pending a safe normal quit/relaunch. No GUI acceptance or new live/model/privacy verification is claimed. Only documentation was corrected in this continuation; existing source/test work was preserved byte-for-byte, and no staging/commit/push, network, installation, personal-file or settings/permission changes occurred.
+
+## Current stage 2 handoff — outside-notch replies
+
+Stage 1 remains unstaged and preserved. Stage 2 adds a separate native reply-only surface owned by the existing capsule lifecycle, with request/step identity, streaming deduplication, explicit close/Escape, complete selectable scrolling text and display-bound placement/recovery. Conversation replies/errors and task results use this surface; the notch temporarily retains progress/confirmation/Settings. Normal model/task result dwell no longer erases the external reply. New submission/cancel/session clear/dismiss intentionally clears the current output. This remains single-owner latest-submission presentation, not concurrent tasks or a persistent transcript; the existing processing gate still blocks new prompts. The requested composer-only notch, concurrent prompts/multiple task lifecycles, mic/voice/listening, menu-bar C management, intelligence and privacy-aware monitoring are later sequential increments, not implemented here.
+
+Preserve the user-operated observations: `com.cove.ollama` access was denied, nothing entered, yet a reply appeared; reported reply-OK misrouting remains unexplained, and a reply does not prove execution or provider selection. Skydive overlapped COVE; VoiceOver, real IME, all screen sizes and founder acceptance remain unverified. No proprietary parity, zero-error, permission/privacy guarantee or release acceptance is claimed. PID 9972 is intentionally not stopped/relaunched or interacted with during this increment.
+
+For exact commands/results and the bounded known limitations, see PROJECT_STATE.md. Before a future GUI check, arrange a safe fresh-build launch separately; the currently running instance does not prove the new code is loaded. Use synthetic calculation input such as `125*8` to check outside reply placement without model/cloud/file actions. Verify native close/Escape, selection/copy, persistence after notch collapse, task confirmation/cancel, focus, live displays/Spaces/full screen and overlap behavior. Long/error text is fixture-tested, not live-model verified. Do not retry credential access or change settings to make a smoke test pass. Keep all work unstaged; no Git publication occurs here.

@@ -125,7 +125,6 @@ final class CapsuleView: NSView {
   var onTextEditingChanged: ((Bool) -> Void)?
   var onDraftHeightChanged: ((CGFloat) -> Void)?
   var onProcessingChanged: ((Bool) -> Void)?
-  var onProcessingToneChanged: ((ThinkingBorderTone?) -> Void)?
   var onConfirmationInteractionChanged: ((Bool) -> Void)?
 
   private let promptDraftLayout = PromptDraftLayout()
@@ -139,6 +138,8 @@ final class CapsuleView: NSView {
   private let tintView = NSView()
   private let hoverPromptHostingView = NSHostingView(rootView: AnyView(EmptyView()))
   private let conversationViewModel = ConversationViewModel()
+  private let replyPresentation = ReplyPresentation()
+  private lazy var replySurface = ReplySurfaceController(presentation: replyPresentation)
   private let taskPresentationViewModel = TaskPresentationViewModel()
   private lazy var promptSubmissionCoordinator = PromptSubmissionCoordinator(
     conversationViewModel: conversationViewModel,
@@ -146,23 +147,16 @@ final class CapsuleView: NSView {
   )
   private lazy var responseHostingView = NSHostingView(
     rootView: AnyView(
-      ConversationPresentationView(viewModel: conversationViewModel)
+      ConversationProgressView(viewModel: conversationViewModel)
     )
   )
   private var taskHostingView: NSHostingView<AnyView>?
-  private let compactTitle = NSTextField(labelWithString: "● Cove")
-  private let expandedTitle = NSTextField(labelWithString: "Cove")
-  private let expandedSubtitle = NSTextField(labelWithString: "Ready near the notch")
-  private let statusPill = NSTextField(labelWithString: "idle")
+  private let compactTitle = PromptPlaceholderLabel(labelWithString: "Control computer")
   private var modeCancellable: AnyCancellable?
   private var taskPresentationCancellable: AnyCancellable?
-  private var taskActivityCancellable: AnyCancellable?
   private var conversationStateCancellable: AnyCancellable?
   private var taskPresentationState: TaskPresentationState = .idle
-  private var taskActivityKind: TaskActivityKind?
   private var conversationPresentationState: ConversationPresentationState = .idle
-  private var currentMode: CoveMode = .idle
-  private let semanticLighting = SemanticLightingStateResolver()
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -174,7 +168,22 @@ final class CapsuleView: NSView {
     buildView()
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    replySurface.anchorWindow = window
+  }
+
   private func buildView() {
+    conversationViewModel.onReplyEvent = { [weak self] event in
+      guard let self else { return }
+      _ = replySurface
+      replyPresentation.receive(event)
+    }
+    taskPresentationViewModel.onReplyEvent = { [weak self] event in
+      guard let self else { return }
+      _ = replySurface
+      replyPresentation.receive(event)
+    }
     promptSubmissionCoordinator.onLocalActionPresentationStarted = { [weak self] in
       CoveViewModel.shared.returnToIdle()
       self?.onTaskPresentationStarted?()
@@ -233,27 +242,9 @@ final class CapsuleView: NSView {
     responseHostingView.isHidden = true
     compactTitle.translatesAutoresizingMaskIntoConstraints = false
     compactTitle.alignment = .center
-    compactTitle.font = .systemFont(ofSize: 16, weight: .semibold)
+    compactTitle.font = .systemFont(ofSize: 14, weight: .medium)
+    compactTitle.setAccessibilityLabel("Control computer")
     compactTitle.textColor = .white
-
-    expandedTitle.translatesAutoresizingMaskIntoConstraints = false
-    expandedTitle.font = .systemFont(ofSize: 15, weight: .semibold)
-    expandedTitle.textColor = .white
-    expandedTitle.alphaValue = 0
-
-    expandedSubtitle.translatesAutoresizingMaskIntoConstraints = false
-    expandedSubtitle.font = .systemFont(ofSize: 12, weight: .medium)
-    expandedSubtitle.textColor = NSColor.white.withAlphaComponent(0.68)
-    expandedSubtitle.alphaValue = 0
-
-    statusPill.translatesAutoresizingMaskIntoConstraints = false
-    statusPill.alignment = .center
-    statusPill.font = .systemFont(ofSize: 11, weight: .semibold)
-    statusPill.textColor = NSColor.white.withAlphaComponent(0.82)
-    statusPill.wantsLayer = true
-    statusPill.layer?.cornerRadius = 10
-    statusPill.layer?.cornerCurve = .continuous
-    statusPill.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
 
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     settingsButton.isBordered = false
@@ -273,9 +264,6 @@ final class CapsuleView: NSView {
     addSubview(visualEffectView)
     addSubview(tintView)
     addSubview(compactTitle)
-    addSubview(expandedTitle)
-    addSubview(expandedSubtitle)
-    addSubview(statusPill)
     addSubview(settingsButton)
 
     NSLayoutConstraint.activate([
@@ -289,19 +277,9 @@ final class CapsuleView: NSView {
       tintView.topAnchor.constraint(equalTo: topAnchor),
       tintView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-      compactTitle.centerXAnchor.constraint(equalTo: centerXAnchor),
+      compactTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+      compactTitle.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -8),
       compactTitle.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-      expandedTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
-      expandedTitle.topAnchor.constraint(equalTo: topAnchor, constant: 17),
-
-      expandedSubtitle.leadingAnchor.constraint(equalTo: expandedTitle.leadingAnchor),
-      expandedSubtitle.topAnchor.constraint(equalTo: expandedTitle.bottomAnchor, constant: 3),
-
-      statusPill.leadingAnchor.constraint(equalTo: expandedTitle.trailingAnchor, constant: 12),
-      statusPill.centerYAnchor.constraint(equalTo: expandedTitle.centerYAnchor),
-      statusPill.widthAnchor.constraint(equalToConstant: 46),
-      statusPill.heightAnchor.constraint(equalToConstant: 20),
 
       settingsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
       settingsButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -313,9 +291,8 @@ final class CapsuleView: NSView {
       .removeDuplicates()
       .sink { [weak self] mode in
         guard let self else { return }
-        currentMode = mode
         render(mode: mode, taskState: taskPresentationViewModel.state)
-        updateThinkingBorder()
+        updateProcessingState()
       }
 
     taskPresentationCancellable = taskPresentationViewModel.$state
@@ -326,33 +303,21 @@ final class CapsuleView: NSView {
           mode: CoveViewModel.shared.currentMode,
           taskState: taskState
         )
-        self?.updateThinkingBorder()
+        self?.updateProcessingState()
         self?.onConfirmationInteractionChanged?(
           Self.isConfirmationState(taskState)
         )
-      }
-
-    taskActivityCancellable = taskPresentationViewModel.$activityKind
-      .removeDuplicates()
-      .sink { [weak self] activityKind in
-        self?.taskActivityKind = activityKind
-        self?.updateThinkingBorder()
       }
 
     conversationStateCancellable = conversationViewModel.$state
       .removeDuplicates()
       .sink { [weak self] state in
         self?.conversationPresentationState = state
-        self?.updateThinkingBorder()
+        self?.updateProcessingState()
       }
   }
 
-  private func updateThinkingBorder() {
-    onProcessingToneChanged?(semanticLighting.tone(
-      taskState: taskPresentationState,
-      activityKind: taskActivityKind,
-      conversationState: conversationPresentationState
-    ))
+  private func updateProcessingState() {
     onProcessingChanged?(
       taskPresentationState != .idle || conversationPresentationState != .idle
     )
@@ -420,9 +385,7 @@ final class CapsuleView: NSView {
 
   private func setCapsuleLabelsHidden(_ isHidden: Bool) {
     compactTitle.isHidden = isHidden
-    expandedTitle.isHidden = isHidden
-    expandedSubtitle.isHidden = isHidden
-    statusPill.isHidden = isHidden
+    compactTitle.setAnimationEnabled(!isHidden && compactTitle.alphaValue > 0)
   }
 
   private func setResponseVisible(_ isVisible: Bool) {
@@ -511,7 +474,7 @@ final class CapsuleView: NSView {
     let isExpanded = state == .expanded
     let radius = (isExpanded ? expandedPanelHeight : compactPanelHeight) / 2
     let compactAlpha: CGFloat = isExpanded ? 0 : 1
-    let expandedAlpha: CGFloat = isExpanded ? 1 : 0
+    compactTitle.setAnimationEnabled(!isExpanded && !compactTitle.isHidden)
     let tintColor = NSColor.black
       .withAlphaComponent(isExpanded ? 0.20 : 0.24)
       .cgColor
@@ -521,27 +484,20 @@ final class CapsuleView: NSView {
     tintView.layer?.cornerRadius = radius
     tintView.layer?.backgroundColor = tintColor
 
-    if animated {
+    if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       NSAnimationContext.runAnimationGroup { context in
         context.duration = 0.18
         context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         compactTitle.animator().alphaValue = compactAlpha
-        expandedTitle.animator().alphaValue = expandedAlpha
-        expandedSubtitle.animator().alphaValue = expandedAlpha
-        statusPill.animator().alphaValue = expandedAlpha
       }
     } else {
       compactTitle.alphaValue = compactAlpha
-      expandedTitle.alphaValue = expandedAlpha
-      expandedSubtitle.alphaValue = expandedAlpha
-      statusPill.alphaValue = expandedAlpha
     }
   }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private var panel: NotchPanel?
-  private var processingBorderView: ThinkingBorderView?
   private var capsuleView: CapsuleView?
   private var mouseTimer: Timer?
   private var animationTimer: Timer?
@@ -730,9 +686,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setOverlayState(.expanded)
       }
     }
-    capsuleView.onProcessingToneChanged = { [weak self] tone in
-      self?.processingBorderView?.setTone(tone)
-    }
     capsuleView.onConfirmationInteractionChanged = { [weak self] isPending in
       self?.setConfirmationInteractionEnabled(isPending)
     }
@@ -769,14 +722,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self?.focusPromptForPanelClick(at: location)
     }
 
-    let processingBorderView = ThinkingBorderView(
-      frame: capsuleView.bounds
-    )
-    processingBorderView.autoresizingMask = [.width, .height]
-    processingBorderView.updateFromCurrentBounds()
-    processingBorderView.setTone(.idle)
-    capsuleView.addSubview(processingBorderView, positioned: .above, relativeTo: nil)
-
     [
       NSWindow.ButtonType.closeButton,
       .miniaturizeButton,
@@ -787,7 +732,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     self.panel = panel
     self.capsuleView = capsuleView
-    self.processingBorderView = processingBorderView
     updateDraftLimit(metrics: metrics)
     springFrame = SpringFrame(frame)
 
@@ -1185,7 +1129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let frame = panelFrame(for: overlayState, metrics: metrics)
 
     panel.setFrame(frame, display: true, animate: false)
-    syncProcessingBorderToCurrentBounds()
     springFrame = SpringFrame(frame)
     logPanelFrame(frame, reason: "screen changed")
   }
@@ -1235,6 +1178,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     animationTimer?.invalidate()
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      panel.setFrame(targetFrame, display: true, animate: false)
+      springFrame = SpringFrame(targetFrame)
+      springVelocity = SpringFrame(NSRect.zero)
+      hoverInteraction.animationDidSettle(expanded: overlayState == .expanded)
+      return
+    }
 
     if springFrame == nil {
       springFrame = SpringFrame(panel.frame)
@@ -1260,7 +1210,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       self.springFrame = frame
       panel.setFrame(frame.rect, display: true, animate: false)
-      self.syncProcessingBorderToCurrentBounds()
 
       let remainingDistance =
         abs(frame.x - target.x) +
@@ -1275,7 +1224,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       if remainingDistance < 0.7 && remainingVelocity < 0.7 {
         panel.setFrame(targetFrame, display: true, animate: false)
-        self.syncProcessingBorderToCurrentBounds()
         self.springFrame = target
         self.springVelocity = SpringFrame(NSRect.zero)
         self.hoverInteraction.animationDidSettle(
@@ -1288,22 +1236,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     animationTimer = timer
     RunLoop.main.add(timer, forMode: .common)
-  }
-
-  private func syncProcessingBorderToCurrentBounds() {
-    guard
-      let capsuleView,
-      let processingBorderView
-    else { return }
-
-    capsuleView.layoutSubtreeIfNeeded()
-    let currentBounds = capsuleView.bounds
-
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    processingBorderView.frame = currentBounds
-    processingBorderView.updateFromCurrentBounds()
-    CATransaction.commit()
   }
 
   private static func spring(

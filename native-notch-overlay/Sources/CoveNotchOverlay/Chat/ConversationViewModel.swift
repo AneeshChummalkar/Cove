@@ -84,6 +84,7 @@ final class ConversationViewModel: ObservableObject {
   @Published private(set) var state: ConversationPresentationState = .idle
 
   var onPresentationFinished: (() -> Void)?
+  var onReplyEvent: ((ReplyEvent) -> Void)?
 
   private let serviceFactory: @MainActor (FrozenProviderSettings, URLSession) -> any AIService
   private let usesFactory: Bool
@@ -169,6 +170,7 @@ final class ConversationViewModel: ObservableObject {
     let deadline = deadline ?? Date().addingTimeInterval(45)
     let requestID = UUID()
     activeRequestID = requestID
+    onReplyEvent?(.begin(requestID))
     let turns = contextStore.turns
     lastContextSelection = nil
     let service = frozen.map { serviceFactory($0, providerSession) }
@@ -203,6 +205,7 @@ final class ConversationViewModel: ObservableObject {
             guard !displayText.isEmpty, state != .response(displayText) else { return }
             receivedPartialResponse = true
             state = .response(displayText)
+            publishReply(displayText, complete: false)
           }))
         } else if let streamingRequest {
           result = .success(
@@ -214,6 +217,7 @@ final class ConversationViewModel: ObservableObject {
 
               receivedPartialResponse = true
               state = .response(displayText)
+              publishReply(displayText, complete: false)
             }
           )
         } else {
@@ -221,6 +225,7 @@ final class ConversationViewModel: ObservableObject {
         }
       } catch is CancellationError {
         guard !Task.isCancelled else { return }
+        onReplyEvent?(.cancel(activeRequestID))
         state = .idle
         presentationTask = nil
         onPresentationFinished?()
@@ -230,6 +235,7 @@ final class ConversationViewModel: ObservableObject {
         if (error as? AIServiceError)?.kind == .cancellation
           || (error as? LocalModelFailure)?.category == .cancellation
           || (error as? URLError)?.code == .cancelled {
+          onReplyEvent?(.cancel(activeRequestID))
           state = .idle
           presentationTask = nil
           onPresentationFinished?()
@@ -261,16 +267,19 @@ final class ConversationViewModel: ObservableObject {
         let displayText = NotchResponseFormatter.displayText(from: response)
         if displayText.isEmpty {
           state = .failure("Cove didn’t return a response.")
+          publishReply("Cove didn’t return a response.", failure: true, complete: true)
           displayDuration = failureDisplayDurationNanoseconds
         } else {
           if contextStore.generation == contextGeneration {
             contextStore.append(requestID: requestID, user: text, assistant: displayText, transmission: resultTransmission)
           }
           state = .response(displayText)
+          publishReply(displayText, complete: true)
           displayDuration = responseDisplayDuration(displayText)
         }
       case .failure(let error):
         state = .failure(Self.failureMessage(for: error))
+        publishReply(Self.failureMessage(for: error), failure: true, complete: true)
         displayDuration = failureDisplayDurationNanoseconds
       }
 
@@ -285,7 +294,9 @@ final class ConversationViewModel: ObservableObject {
 
   func presentResponse(_ text: String) {
     clearPresentation()
+    onReplyEvent?(.begin(activeRequestID))
     state = .response(text)
+    publishReply(text, complete: true)
     let duration = responseDisplayDuration(text)
     presentationTask = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: duration)
@@ -298,6 +309,7 @@ final class ConversationViewModel: ObservableObject {
 
   func beginThinking() {
     activeRequestID = UUID()
+    onReplyEvent?(.begin(activeRequestID))
     presentationTask?.cancel()
     presentationTask = nil
     state = .thinking
@@ -305,8 +317,10 @@ final class ConversationViewModel: ObservableObject {
 
   func presentFailure(_ error: Error) {
     activeRequestID = UUID()
+    onReplyEvent?(.begin(activeRequestID))
     presentationTask?.cancel()
     state = .failure(Self.failureMessage(for: error))
+    publishReply(Self.failureMessage(for: error), failure: true, complete: true)
     let failureDuration = failureDisplayDurationNanoseconds
     presentationTask = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: failureDuration)
@@ -318,6 +332,7 @@ final class ConversationViewModel: ObservableObject {
   }
 
   func clearPresentation(notifyFinished: Bool = false) {
+    onReplyEvent?(.cancel(activeRequestID))
     activeRequestID = UUID()
     presentationTask?.cancel()
     presentationTask = nil
@@ -329,6 +344,11 @@ final class ConversationViewModel: ObservableObject {
     clearPresentation()
     contextStore.clear()
     lastContextSelection = nil
+  }
+
+  private func publishReply(_ text: String, failure: Bool = false, complete: Bool) {
+    onReplyEvent?(.update(owner: activeRequestID,
+      entry: ReplyEntry(id: activeRequestID, text: text, isFailure: failure, isComplete: complete)))
   }
 
   nonisolated private static func readableDisplayDuration(for text: String) -> UInt64 {

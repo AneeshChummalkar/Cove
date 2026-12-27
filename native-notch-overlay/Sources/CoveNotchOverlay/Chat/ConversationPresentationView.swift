@@ -153,3 +153,27 @@ struct ConversationPresentationView: View {
     return response + continuation
   }
 }
+
+/// The notch holds progress only. Full reply/error text is owned by ReplySurfaceController.
+struct ConversationProgressView: View {
+  @ObservedObject var viewModel: ConversationViewModel
+
+  var body: some View {
+    HStack(spacing: 10) {
+      if viewModel.state == .thinking { ProgressView().controlSize(.small) }
+      Text(status).font(.system(size: 14, weight: .medium))
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 22)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var status: String {
+    switch viewModel.state {
+    case .idle: return ""
+    case .thinking: return "Thinking…"
+    case .response: return "Reply on screen"
+    case .failure: return "Request failed — see reply"
+    }
+  }
+}

@@ -1,6 +1,14 @@
 # Current engineering checkpoint
 
-Recorded 27 December 2026, before publication of the engineering infrastructure commit. Reconcile this snapshot with Git refs on every handoff; it intentionally does not invent its own commit SHA or a future push result.
+## Current working snapshot — 27 December 2026
+
+Actual local checkpoint: `f854c1d3abdd5781b1868234578bc602a5e6ba94` (the 15-documentation-file Task 02 commit), after `afb146f26073c54e7ede04e40f394b932e8754f1` (29 files) and `1d40197585a47d6d8abbd09c69e7b06ed82e08dc` (five files). Stage 1 source/tests and continuity docs are uncommitted working changes; the index is empty. No remote contact/publication verification is established by this snapshot. Reconcile all live Git state on handoff.
+
+The broader requested sequence includes the clean composer, replies outside the notch, intelligence/execution reliability and privacy-aware screen monitoring. Stage 1 only was the orchestration scope for the implementation run, not a user revocation or a requirement to re-approve later bounded local stages. Later stages remain separately tested and verified, with their safety/privacy boundaries intact; no screen capture or permission changes have occurred. This continuation corrects docs and conditionally prepares a live smoke test only.
+
+## Historical Task 02 records — not current Git state or execution instructions
+
+The records below through the local staging preparation section were captured before the documentation commit and subsequent stage 1 request. Their pending-commit, empty-index, staging permissions and task-approval statements are point-in-time history. They do not override the current snapshot/request or predict future publication.
 
 ## Repository identity and product checkpoints
 
@@ -25,7 +33,7 @@ Task 01 A capsule FAIL, B local intelligence PASS, C calculation PASS, D launch 
 
 DECISIONS.md is the approved product contract; ROADMAP.md is the single active roadmap. January 24, 2027 is the target, with substantial unimplemented scope and open acceptance failures. The old expansion freeze and legacy capsule lock are superseded. No full Skydive parity, release readiness, general reasoning quality, physical OS/device matrix or numerical resource guarantee is established. Voice, continuous screen monitoring, advanced control/installation, orchestration, delegation, durable memory and Windows are requirements/proposals rather than verified shipping capabilities.
 
-## Current task and delivery status
+## Historical pre-commit task and delivery status
 
 Run-specific review boundaries are recorded in PROJECT_STATE.md. They are temporary run-specific execution limits, not changes to the product contract or permanent product decisions. The original Task 02 plan remains historical context; it does not establish approval to push in this review pass. Current preparation scope: review and stage only the 15 listed documentation candidates after local checks. Staging is now explicitly permitted; do not commit, push, use network, install, alter settings or change source. Earlier no-stage boundaries applied only to the prior review passes.
 
@@ -64,6 +72,60 @@ The temporary review boundaries and test follow-ups are recorded neutrally as ru
 
 Temporary review limits and test follow-ups are recorded as run-specific orchestration controls, not end-user or founder instructions. References to the supplied Task 02 material use “plan”; original authorship has not been independently established. The historical three-checkpoint/conditional-publication plan is retained without implying push permission. The 15-file checkpoint candidate list remains unchanged; no source/index changes or new GUI/live evidence were introduced.
 
-## Local staging preparation snapshot — 27 December 2026
+## Historical local staging preparation snapshot — 27 December 2026
 
 This record precedes the staging operation. The current run permits staging only the 15 documentation candidates listed in HANDOFF.md (repository path: docs/engineering/HANDOFF.md). Earlier empty-index/no-stage statements describe earlier review snapshots, not a permanent boundary or the live index. Check `git status` and `git diff --cached --name-only` for actual current membership. Staging does not create a commit SHA or prove publication: HEAD at preparation is `1d40197585a47d6d8abbd09c69e7b06ed82e08dc`; no third documentation commit or verified remote publication exists at this snapshot. No commit, push or network operation is authorized in this run. The final report must state the actual staging/check outcome; this pre-operation text does not predict success.
+
+## Stage 1 working increment — 27 December 2026
+
+The broader requested sequence includes outside-notch replies, intelligence/execution reliability and privacy-aware screen monitoring as well as the clean composer. The implementation run's orchestration scope was stage 1 only, after Task 02's actual committed checkpoint `f854c1d3abdd5781b1868234578bc602a5e6ba94`. That run boundary was not a user revocation or a requirement to re-approve later bounded local stages. Earlier Task 02 instructions and staging snapshots are historical. Stage 1 made no stage/commit/push or network/installation/settings/permission changes.
+
+Runtime presentation removes the Cove identity labels, leading prompt dot and decorative lighting attachment; processing/confirmation state remains wired. Compact and empty unfocused editor placeholders begin with “Control computer”, hold approximately four seconds, then delete/type useful phrases. Focus, draft, visibility and teardown reset/cancel display-only animation without writing text storage. Reduced motion uses a static placeholder and avoids the existing spring/scale transitions. Stable accessibility labels are provided; real VoiceOver announcement behavior still requires observation. The existing native multiline sizing/editing architecture remains in place.
+
+Stage 1 is a functional implementation direction, not measured proprietary parity. Legacy lighting utility source/tests remain as historical regression coverage but are no longer attached to the running notch. A remains open pending actual appearance/accessibility acceptance; F, intelligence-quality and controlled privacy/GUI/live limitations remain unresolved. Later reply surfaces, intelligence/execution reliability and explicit privacy-aware monitoring belong to the broader requested sequence, with each increment separately verified before advancing. No capture was added; this record grants no new permissions, network access or Git operations.
+
+### Stage 1 gate evidence and remaining manual checks
+
+Baseline before edits: 352 XCTest cases, eight skips, zero failures; build passed (0.19 seconds). The first implementation compile failed because a stored `enabled` property collided with AppKit; the flag was renamed, with no assertion weakened. Subsequent successful targeted/full/build logs contained no compiler warnings/errors.
+
+All commands used `env -u COVE_RUN_LOCAL_AI_TESTS -u COVE_RUN_LIVE_INFORMATION_TEST -u COVE_RUN_APPLICATION_INTEGRATION_TEST` before Swift; automatic dependency resolution was disabled:
+
+```sh
+swift test --package-path native-notch-overlay --disable-automatic-resolution --filter 'PromptPlaceholderTests|PromptDraftTests|NativeEditingTests|HoverInteractionStateMachineTests|TaskPresentationTests|ConversationPresentationTests'
+swift test --package-path native-notch-overlay --disable-automatic-resolution
+swift build --package-path native-notch-overlay --disable-automatic-resolution
+```
+
+Focused run: 58 tests, zero skips/failures. Final full run: 358 XCTest cases, eight skips, zero failures, reported 6.543 seconds (6.577 overall). Final build: 0.73 seconds. Parser: 118 Swift source/test files passed `xcrun swiftc -frontend -parse`. Whitespace, changed-document links/fences and limited credential-pattern checks passed; index remains empty. Eight skipped checks remain three live local-model, three live-information/network and two real-app tests; none was enabled. Six added tests cover hold/delete/type/cycle/reset, timer lifecycle, reduced motion, focus/draft/visibility/detach preservation and clean idle identity. Existing 16 draft tests continue to cover bounded wrapping/scrolling, selection/undo, IME and submit/dismiss behavior.
+
+No app relaunch/live GUI acceptance occurred in this increment. Required manual checks on the fresh build: compact appearance and idle phrase cycle without lighting; focus/blur/paste/type/clear during deletion and typing; long multiline grow/cap/scroll and resize, selection/copy/undo, Shift-Return/newline, Return/exactly-once submit, Escape/dismiss; real IME commit/cancel; Settings/confirmation/cancellation still reachable; VoiceOver stable labeling, and reduced-motion behavior on an already configured environment (no OS settings changes here). Preserve any active draft before normally quitting an older running instance. Use synthetic text, avoid real file actions/cloud, and do not interpret a passing local calculation as model or execution acceptance. Mark these checks unverified until actually observed. Existing F failure, intelligence quality and observational-only privacy limitations remain unresolved.
+
+## Live smoke preparation outcome — 27 December 2026
+
+Read-only process inspection identified PID 8711, parent PID 1, started 27 December 2026 at 18:50:04, running `/Users/aneeshchummalkar/Developer/Cove/native-notch-overlay/.build/out/Products/Debug/CoveNotchOverlay`, matching the prior test launch. No duplicate COVE process was found. The UI tool could not attach to the unbundled executable, so no empty draft/idle task state could be confirmed; the process's sleeping state is not sufficient evidence. Under the conditional safety boundary, no termination or replacement launch occurred. The prior instance was left running; a smoke test of the newly built stage 1 UI remains blocked pending a safe normal quit/relaunch. No GUI acceptance or new live/model/privacy verification is claimed. Only documentation was corrected in this continuation; existing source/test work was preserved byte-for-byte, and no staging/commit/push, network, installation, personal-file or settings/permission changes occurred.
+
+## Stage 2 working increment — outside-notch replies
+
+The explicit bounded request is to finish a separate readable native reply surface while preserving the unstaged stage 1 composer. User-operated facts: an access prompt named `com.cove.ollama` was denied, nothing was entered, yet a reply appeared; Skydive overlapped COVE. Reported reply-OK misrouting must be investigated in later intelligence/execution reliability work, without inferring correct routing/effects from a reply. No exact diagnostic trace is supplied. VoiceOver, real IME, all screen sizes and founder acceptance remain unverified.
+
+The clarified target is a composer-only notch, independent task lifecycles accepting new prompts while other tasks run, separate on-screen replies, mic/voice/listening, menu-bar C management/Settings and privacy-aware monitoring. This increment is interim: it keeps existing task/progress/confirmation/Settings controls in the notch, existing single-owner scheduling/pinning and latest-submission replacement. It does not implement requested multitasking or the final composer-only notch. Later increments remain sequentially tested under current safety boundaries.
+
+Implementation adds display-only reply events to the existing conversation/task presentation models. A request-owned ledger rejects stale/dismissed updates, deduplicates partial/final responses and retains separate result entries for task steps. One lazily created native reply-only panel shows selectable wrapped/scrolling full display text, including failures; it survives automatic notch result dwell, closes with its native close control or Escape, and resets on explicit cancellation/session clear/new submission. It is not an independent chat session, persistent transcript or multi-owner history. Provider/request/credential choices and underlying task execution are unchanged. New submissions intentionally replace prior replies; that is documented interim behavior, not a no-loss guarantee across concurrent tasks.
+
+The surface initially places within the anchor display's visible frame below the notch. Streaming does not reorder or reset a user's panel position. Display changes reflow/reposition; unavailable geometry hides the surface while retaining its in-memory reply for recovery. This uses display geometry only, not screen capture or unrelated-window inspection; avoidance of other apps' windows cannot be guaranteed. Existing response formatting remains unchanged. Native resize/move, VoiceOver, IME/focus interaction, full-screen/Spaces and real multi-display behavior still need GUI verification.
+
+PID 9972 is not stopped, relaunched or interacted with in this code increment. No network, keychain/credential reads, permission/settings changes, installs, personal-file operations or Git staging/commit/push are performed by this increment. Local automated tests use injected providers and suppress window ordering in the new controller test.
+
+### Stage 2 exact automated evidence — 27 December 2026
+
+Pre-edit stage 1 baseline: 358 XCTest cases, eight intentional skips, zero failures (5.906 seconds overall). Added 11 reply tests. Focused run: 72 tests, zero skips/failures (1.745 seconds overall). Final full run: **369 XCTest cases, eight skips, zero failures**, 5.503 seconds test execution (5.531 overall). Final build: **passed, 0.46 seconds**. Parser: **121 Swift source/test files passed**. Successful final targeted/full/build logs contain no compiler warnings/errors. Initial implementation validation found main-actor annotation warnings and an ambiguous `NaN` fixture compile error; both were corrected without weakening assertions. The eight skips remain three live local-model tests, three live-information/network tests and two real-app tests; none was enabled.
+
+Commands from repository root, each prefixed with `env -u COVE_RUN_LOCAL_AI_TESTS -u COVE_RUN_LIVE_INFORMATION_TEST -u COVE_RUN_APPLICATION_INTEGRATION_TEST`:
+
+```sh
+swift test --package-path native-notch-overlay --disable-automatic-resolution --filter 'ReplyPresentationTests|ConversationPresentationTests|TaskPresentationTests|PromptPlaceholderTests|PromptDraftTests|ConversationRecoveryTests|Phase4ReliabilityTests'
+swift test --package-path native-notch-overlay --disable-automatic-resolution
+swift build --package-path native-notch-overlay --disable-automatic-resolution
+```
+
+Parser command remains `xcrun swiftc -frontend -parse` with every Sources/Tests Swift file. Full diff review, tracked/untracked whitespace, changed-doc links/fences and limited credential-pattern checks passed (not a comprehensive security audit). Pre-existing stage 1 HoverPromptView.swift, PromptPlaceholder.swift and PromptPlaceholderTests.swift were preserved byte-for-byte against the stage 2 entry snapshot; main.swift only adds reply presentation integration on top of its existing stage 1 changes. All existing files/work remain in place. No stage/commit/push occurred; actual HEAD remains `f854c1d3abdd5781b1868234578bc602a5e6ba94` and the index is empty. No fresh GUI/live/provider, controlled privacy or remote-publication evidence was added. PID 9972 was not stopped or relaunched. Do not treat these automated gates as founder acceptance or evidence that the earlier misrouting/access-prompt behavior is fixed.
